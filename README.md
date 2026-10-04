@@ -173,12 +173,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\integration-test.ps1
 
 ## Roadmap
 
-- **Phase 1** - Security: registration role restriction, JWT refresh rotation, rate limiting,
-  email verification, password reset, authorization gap fixes, RFC 7807 errors
+Progress is tracked here as well as in the commits.
+
+- **Phase 1** - Security. **Done:** registration role restriction, password policy, email
+  normalisation, job visibility, fail-closed ownership, status state machine, authorization
+  single source of truth, RFC 7807 errors, input safety, typed CORS, security headers.
+  **Remaining:** JWT refresh rotation + short-lived access tokens, rate limiting, email
+  verification, password reset, dependency scanning.
 - **Phase 2** - Architecture: Flyway, normalised skills, N+1 fixes, pagination, matching
   service, full-text search, applicant detail view, file upload
-- **Phase 3** - Testing: Testcontainers, coverage gate, security matrix tests, Playwright
-- **Phase 4** - Frontend: TypeScript, TanStack Query, in-memory tokens, a11y, i18n
+- **Phase 3** - Testing: Testcontainers, coverage gate, security matrix tests, Playwright.
+  **First item:** replace the `@EnabledIf` skip on `SmarthireApplicationTests` — it skips the
+  full-context test on a fresh clone (where the gitignored `application-local.properties`
+  does not exist) rather than failing the build. Testcontainers makes it run everywhere with
+  no local configuration.
+- **Phase 4** - Frontend: TypeScript, TanStack Query, in-memory tokens, a11y, i18n. Also
+  clear the 15 pre-existing `oxlint` `react(set-state-in-effect)` warnings (non-blocking —
+  lint exits 0).
 - **Phase 5** - DevOps: Docker, GitHub Actions, Actuator/Micrometer, resilience, GDPR hooks
 - **Phase 6** - Docs: OpenAPI in CI, ADRs, ER/sequence diagrams, seeded demo
 
