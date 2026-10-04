@@ -1,0 +1,332 @@
+$ErrorActionPreference = "Continue"
+$base = "http://localhost:8080"
+$origin = @{ Origin = "http://localhost:5173"; Referer = "http://localhost:5173/" }
+$passCount = 0; $failCount = 0
+
+function Check($label, $actual, $expected) {
+  if ("$actual" -eq "$expected") { Write-Output "  PASS  $label -> $actual"; $script:passCount++ }
+  else { Write-Output "  FAIL  $label -> got '$actual', expected '$expected'"; $script:failCount++ }
+}
+
+function Call($method, $path, $body, $token) {
+  $h = @{} + $origin
+  if ($token) { $h["Authorization"] = "Bearer $token" }
+  $p = @{ Uri = "$base$path"; Method = $method; Headers = $h; UseBasicParsing = $true; TimeoutSec = 20 }
+  if ($body) { $p["Body"] = ($body | ConvertTo-Json -Compress); $p["ContentType"] = "application/json" }
+  try {
+    $res = Invoke-WebRequest @p
+    return @{ Code = [int]$res.StatusCode; Data = try { $res.Content | ConvertFrom-Json } catch { $res.Content } }
+  } catch {
+    $resp = $_.Exception.Response
+    $code = 0; $data = $null
+    if ($resp) { $code = [int]$resp.StatusCode
+      try { $sr = New-Object System.IO.StreamReader($resp.GetResponseStream()); $txt = $sr.ReadToEnd()
+            $data = try { $txt | ConvertFrom-Json } catch { $txt } } catch {} }
+    return @{ Code = $code; Data = $data }
+  }
+}
+
+$sfx = Get-Random -Max 99999
+$cEmail = "it-cand$sfx@test.com"
+$rEmail = "it-recr$sfx@test.com"
+$bEmail = "it-candB$sfx@test.com"
+$r2Email = "it-recr2$sfx@test.com"
+$pw = "Secret123!"
+
+# ---------------------------------------------------------------------------
+# 1. AUTHENTICATION
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 1. AUTHENTICATION ==="
+$r = Call POST "/api/v1/auth/register" @{ email=$cEmail; password=$pw; role="CANDIDATE" } $null
+Check "register candidate" $r.Code 201
+$r = Call POST "/api/v1/auth/register" @{ email=$rEmail; password=$pw; role="RECRUITER" } $null
+Check "register recruiter" $r.Code 201
+$r = Call POST "/api/v1/auth/register" @{ email=$cEmail; password=$pw; role="CANDIDATE" } $null
+Check "duplicate register -> 409" $r.Code 409
+
+$r = Call POST "/api/v1/auth/register" @{ email=""; password=$pw; role="CANDIDATE" } $null
+Check "blank email -> 400 (validated)" $r.Code 400
+
+$r = Call POST "/api/v1/auth/register" @{ email="notanemail"; password=$pw; role="CANDIDATE" } $null
+Check "malformed email -> 400 (validated)" $r.Code 400
+
+$r = Call POST "/api/v1/auth/register" @{ email="short$x@test.com"; password="123"; role="CANDIDATE" } $null
+Check "password < 6 chars -> 400 (validated)" $r.Code 400
+
+$r = Call POST "/api/v1/auth/login" @{ email=$cEmail; password=$pw } $null
+Check "login candidate" $r.Code 200
+$cToken = $r.Data.token
+Check "login returns role CANDIDATE" $r.Data.role "CANDIDATE"
+Check "login returns token" ([bool]($cToken -and $cToken.Length -gt 20)) "True"
+
+$r = Call POST "/api/v1/auth/login" @{ email=$rEmail; password=$pw } $null
+Check "login recruiter" $r.Code 200
+$rToken = $r.Data.token
+Check "login returns role RECRUITER" $r.Data.role "RECRUITER"
+
+$r = Call POST "/api/v1/auth/login" @{ email=$cEmail; password="wrong" } $null
+Check "wrong password -> 401" $r.Code 401
+
+$r = Call POST "/api/v1/auth/login" @{ email="ghost$sfx@test.com"; password=$pw } $null
+Check "unknown user -> 401" $r.Code 401
+
+# ---------------------------------------------------------------------------
+# 2. PROFILE — create, then GET, then update (upsert)
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 2. PROFILE (create / read / update) ==="
+$r = Call POST "/api/v1/profile/candidate" @{ fullName="Integration Tester"; skills="java, spring, sql"; experienceYears=4; resumeLink="https://cv.example.com/x" } $cToken
+Check "create candidate profile" $r.Code 200
+$candProfileId = $r.Data.id
+Check "candidate profile id returned" ([bool]$candProfileId) "True"
+
+$r = Call GET "/api/v1/profile/candidate" $null $cToken
+Check "GET candidate profile" $r.Code 200
+Check "GET returns stored fullName" $r.Data.fullName "Integration Tester"
+
+$r = Call GET "/api/v1/profile/candidate" $null $null
+Check "GET profile w/o token -> 401" $r.Code 401
+
+$r = Call POST "/api/v1/profile/candidate" @{ fullName="x"; skills="java" } $null
+Check "profile w/o token -> 401" $r.Code 401
+
+$r = Call POST "/api/v1/profile/candidate" @{ fullName=""; skills="" } $cToken
+Check "blank profile fields -> 400 (validated)" $r.Code 400
+
+$r = Call POST "/api/v1/profile/recruiter" @{ companyName="Integration Co"; designation="Hiring Manager" } $rToken
+Check "create recruiter profile" $r.Code 200
+$recruiterId = $r.Data.id
+Check "recruiterId returned (needed for jobs)" ([bool]$recruiterId) "True"
+
+$r = Call GET "/api/v1/profile/recruiter" $null $rToken
+Check "GET recruiter profile" $r.Code 200
+Check "GET returns stored companyName" $r.Data.companyName "Integration Co"
+
+$r = Call POST "/api/v1/profile/recruiter" @{ companyName="x"; designation="y" } $rToken
+Check "second POST -> 409 (create is create-only)" $r.Code 409
+
+# ---------------------------------------------------------------------------
+# 3. JOBS (recruiter)
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 3. JOBS (recruiter) ==="
+$r = Call POST "/api/v1/jobs?recruiterId=$recruiterId" @{ title="QA Engineer $sfx"; description="Test the system end to end."; requiredSkills="java,testing"; experienceRequired=2; location="Pune"; salaryRange="10-15 LPA" } $rToken
+Check "create job (explicit recruiterId)" $r.Code 200
+$jobId = $r.Data.id
+Check "new job status = DRAFT" $r.Data.status "DRAFT"
+
+$r = Call POST "/api/v1/jobs" @{ title="Hidden Draft $sfx"; description="Never published."; requiredSkills="java"; location="Delhi" } $rToken
+Check "create job (recruiterId derived from JWT)" $r.Code 200
+$draftId = $r.Data.id
+Check "second job also DRAFT" $r.Data.status "DRAFT"
+
+$r = Call POST "/api/v1/jobs" @{ title="x"; requiredSkills="java"; location="x" } $null
+Check "create job w/o token -> 401" $r.Code 401
+
+$r = Call POST "/api/v1/jobs" @{ title="nope"; requiredSkills="java"; location="x" } $cToken
+Check "candidate creating job -> 403" $r.Code 403
+
+$r = Call POST "/api/v1/jobs" @{ title=""; requiredSkills=""; location="" } $rToken
+Check "blank job fields -> 400 (validated)" $r.Code 400
+
+$r = Call PATCH "/api/v1/jobs/$jobId/status?status=PUBLISHED" $null $rToken
+Check "publish job" $r.Code 200
+Check "status now PUBLISHED" $r.Data.status "PUBLISHED"
+
+$r = Call GET "/api/v1/jobs/recruiter/$recruiterId" $null $rToken
+Check "get jobs by recruiter" $r.Code 200
+Check "my jobs contains new job" (@($r.Data | Where-Object { $_.id -eq $jobId }).Count) 1
+
+$r = Call PATCH "/api/v1/jobs/$jobId/status?status=BOGUS" $null $rToken
+Check "invalid status enum -> 400" $r.Code 400
+
+# ---------------------------------------------------------------------------
+# 4. JOBS (public)
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 4. JOBS (public) ==="
+$r = Call GET "/api/v1/jobs?page=0&size=50" $null $null
+Check "list jobs (public)" $r.Code 200
+Check "page has content array" ([bool]($r.Data.content -ne $null)) "True"
+Check "DRAFT job is NOT in public list" (@($r.Data.content | Where-Object { $_.id -eq $draftId }).Count) 0
+Check "published job IS in public list" (@($r.Data.content | Where-Object { $_.id -eq $jobId }).Count) 1
+
+$r = Call GET "/api/v1/jobs/search?skill=java" $null $null
+Check "search by skill (public)" $r.Code 200
+Check "search returns our job" (@($r.Data.content | Where-Object { $_.id -eq $jobId }).Count) 1
+Check "search excludes drafts" (@($r.Data.content | Where-Object { $_.id -eq $draftId }).Count) 0
+
+$r = Call GET "/api/v1/jobs/search?location=Pune&skill=java" $null $null
+Check "search skill+location" $r.Code 200
+
+$r = Call GET "/api/v1/jobs/search?skill=zzzznotaskill" $null $null
+Check "search no matches (still 200)" $r.Code 200
+Check "search no matches -> empty" (@($r.Data.content).Count) 0
+
+$r = Call GET "/api/v1/jobs/$jobId" $null $null
+Check "get job by id (public)" $r.Code 200
+Check "job title matches" $r.Data.title "QA Engineer $sfx"
+Check "job exposes companyName" $r.Data.companyName "Integration Co"
+
+$r = Call GET "/api/v1/jobs/$draftId" $null $null
+Check "draft reachable by id (existing contract)" $r.Code 200
+
+$r = Call GET "/api/v1/jobs/999999" $null $null
+Check "missing job -> 404" $r.Code 404
+
+# ---------------------------------------------------------------------------
+# 5. APPLICATIONS (candidate)
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 5. APPLICATIONS (candidate) ==="
+$r = Call POST "/api/v1/applications/apply/$jobId`?candidateEmail=$cEmail" $null $cToken
+Check "apply to job (legacy email param, matches token)" $r.Code 200
+Check "match score calculated" ($r.Data.matchScore -ne $null) "True"
+$appId = $r.Data.id
+Check "initial status APPLIED" $r.Data.status "APPLIED"
+Check "application exposes jobId" $r.Data.jobId $jobId
+
+$r = Call POST "/api/v1/applications/apply/$jobId" $null $cToken
+Check "duplicate apply -> 409" $r.Code 409
+
+$r = Call POST "/api/v1/applications/apply/$jobId" $null $null
+Check "apply w/o token -> 401" $r.Code 401
+
+$r = Call GET "/api/v1/applications/my?candidateEmail=$cEmail" $null $cToken
+Check "get my applications" $r.Code 200
+Check "my applications has 1 row" (@($r.Data).Count) 1
+Check "application has jobTitle" ([bool]$r.Data[0].jobTitle) "True"
+
+$r = Call GET "/api/v1/applications/my" $null $cToken
+Check "get my applications (no email param)" $r.Code 200
+
+$r = Call GET "/api/v1/applications/my?candidateEmail=$cEmail" $null $null
+Check "my applications w/o token -> 401" $r.Code 401
+
+$r = Call GET "/api/v1/applications/job/$jobId" $null $rToken
+Check "recruiter views job applications" $r.Code 200
+Check "job has 1 application" (@($r.Data).Count) 1
+
+$r = Call GET "/api/v1/applications/job/$jobId" $null $cToken
+Check "candidate viewing job apps -> 403" $r.Code 403
+
+# ---------------------------------------------------------------------------
+# 6. AUTHORIZATION (IDOR)
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 6. AUTHORIZATION / IDOR ==="
+$r = Call POST "/api/v1/auth/register" @{ email=$bEmail; password=$pw; role="CANDIDATE" } $null
+Check "register second candidate" $r.Code 201
+$r = Call POST "/api/v1/auth/login" @{ email=$bEmail; password=$pw } $null
+$bToken = $r.Data.token
+
+$r = Call POST "/api/v1/applications/apply/$jobId`?candidateEmail=$cEmail" $null $bToken
+Check "candidate B applying as candidate A -> 403" $r.Code 403
+
+$r = Call GET "/api/v1/applications/my?candidateEmail=$cEmail" $null $bToken
+Check "candidate B reading A's applications -> 403" $r.Code 403
+
+$r = Call POST "/api/v1/auth/register" @{ email=$r2Email; password=$pw; role="RECRUITER" } $null
+Check "register second recruiter" $r.Code 201
+$r = Call POST "/api/v1/auth/login" @{ email=$r2Email; password=$pw } $null
+$r2Token = $r.Data.token
+$r = Call POST "/api/v1/profile/recruiter" @{ companyName="Rival Corp"; designation="Recruiter" } $r2Token
+Check "create second recruiter profile" $r.Code 200
+$r2Id = $r.Data.id
+
+$r = Call GET "/api/v1/jobs/recruiter/$r2Id" $null $rToken
+Check "recruiter 1 reading recruiter 2's jobs -> 403" $r.Code 403
+
+$r = Call POST "/api/v1/jobs?recruiterId=$r2Id" @{ title="Planted"; description="Trying to post under another recruiter."; requiredSkills="java"; location="x" } $rToken
+Check "recruiter 1 posting under recruiter 2's id -> 403" $r.Code 403
+
+$r = Call GET "/api/v1/applications/job/$jobId" $null $r2Token
+Check "recruiter 2 reading recruiter 1's applicants -> 403" $r.Code 403
+
+$r = Call PATCH "/api/v1/applications/$appId/status?status=REJECTED" $null $r2Token
+Check "recruiter 2 changing recruiter 1's application -> 403" $r.Code 403
+
+$r = Call PATCH "/api/v1/jobs/$jobId/status?status=CLOSED" $null $r2Token
+Check "recruiter 2 closing recruiter 1's job -> 403" $r.Code 403
+
+# ---------------------------------------------------------------------------
+# 7. APPLICATION STATUS (recruiter)
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 7. APPLICATION STATUS (recruiter) ==="
+$r = Call PATCH "/api/v1/applications/$appId/status?status=SHORTLISTED" $null $rToken
+Check "shortlist application" $r.Code 200
+Check "status SHORTLISTED" $r.Data.status "SHORTLISTED"
+
+$r = Call PATCH "/api/v1/applications/$appId/status?status=OFFERED" $null $rToken
+Check "offer application" $r.Code 200
+Check "status OFFERED" $r.Data.status "OFFERED"
+
+$r = Call PATCH "/api/v1/applications/$appId/status?status=REJECTED" $null $cToken
+Check "candidate changing status -> 403" $r.Code 403
+
+$r = Call PATCH "/api/v1/applications/$appId/status?status=BOGUS" $null $rToken
+Check "invalid status enum -> 400" $r.Code 400
+
+# ---------------------------------------------------------------------------
+# 8. PROFILE UPDATE (the previously broken upsert)
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 8. PROFILE UPDATE (upsert) ==="
+$r = Call PUT "/api/v1/profile/candidate" @{ fullName="Integration Tester II"; skills="java, spring, sql, docker"; experienceYears=5; resumeLink="https://cv.example.com/y" } $cToken
+Check "update candidate profile (PUT)" $r.Code 200
+Check "update reflected" $r.Data.fullName "Integration Tester II"
+Check "same profile id after update" $r.Data.id $candProfileId
+
+$r = Call GET "/api/v1/profile/candidate" $null $cToken
+Check "update persisted and readable" $r.Data.fullName "Integration Tester II"
+
+$r = Call PUT "/api/v1/profile/recruiter" @{ companyName="Integration Co Ltd"; designation="Lead Recruiter" } $rToken
+Check "update recruiter profile (PUT)" $r.Code 200
+Check "recruiter update reflected" $r.Data.companyName "Integration Co Ltd"
+Check "recruiter id unchanged" $r.Data.id $recruiterId
+
+# Company name must flow into the job DTOs after the profile change.
+$r = Call GET "/api/v1/jobs/$jobId" $null $null
+Check "job companyName follows profile update" $r.Data.companyName "Integration Co Ltd"
+
+# ---------------------------------------------------------------------------
+# 9. ERROR HANDLING / NO INTERNAL LEAKAGE
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 9. ERROR HANDLING ==="
+$r = Call GET "/api/v1/nonexistent" $null $null
+Check "unknown route anonymous -> 401" $r.Code 401
+
+$r = Call GET "/api/v1/jobs/$jobId" $null $null
+Check "job DTO has every field" (@("id","title","description","requiredSkills","experienceRequired","location","salaryRange","status","createdAt","companyName" | Where-Object { $r.Data.$_ -eq $null }).Count) 0
+
+$r = Call GET "/api/v1/jobs/abc" $null $null
+Check "non-numeric job id handled (4xx/5xx)" (@(400,404,500) -contains $r.Code) "True"
+
+# Raw ORM/SQL text must never reach the client.
+$r = Call POST "/api/v1/profile/candidate" @{ fullName="x"; skills="java"; experienceYears=1; resumeLink="https://z" } $cToken
+Check "duplicate profile -> 409 not 400" $r.Code 409
+Check "no SQL/constraint text in error body" ([bool]($r.Data.message -notmatch 'Duplicate entry|insert into|could not execute|constraint \[')) "True"
+
+$r = Call POST "/api/v1/auth/register" @{ email=$cEmail; password=$pw; role="CANDIDATE" } $null
+Check "duplicate email error has no SQL text" ([bool]($r.Data -notmatch 'Duplicate entry|insert into')) "True"
+
+# Every error body uses the documented envelope.
+$r = Call GET "/api/v1/jobs/999999" $null $null
+Check "error envelope has status field" $r.Data.status 404
+Check "error envelope has message field" ([bool]$r.Data.message) "True"
+Check "error envelope has timestamp" ([bool]$r.Data.timestamp) "True"
+
+# ---------------------------------------------------------------------------
+# 10. CORS
+# ---------------------------------------------------------------------------
+Write-Output "`n=== 10. CORS ==="
+# curl dumps response headers verbatim, which is the only reliable way to see
+# whether Spring granted CORS (browsers enforce it; HTTP clients do not).
+$blocked = curl.exe -s -D - -o NUL -H "Origin: https://evil.example" "$base/api/v1/jobs?page=0&size=1"
+$blockedStatus = ($blocked | Select-String -Pattern '^HTTP/[\d\.]+ (\d+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+Check "disallowed origin is refused" $blockedStatus "403"
+Check "disallowed origin gets no CORS grant" ([bool](-not ($blocked -match 'access-control-allow-origin'))) "True"
+
+$allowed = curl.exe -s -D - -o NUL -H "Origin: http://localhost:5173" "$base/api/v1/jobs?page=0&size=1"
+$allowedStatus = ($allowed | Select-String -Pattern '^HTTP/[\d\.]+ (\d+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+Check "localhost:5173 is allowed" $allowedStatus "200"
+Check "localhost:5173 CORS grant" ([bool]($allowed -match 'access-control-allow-origin: http://localhost:5173')) "True"
+
+Write-Output ("`n========================================")
+Write-Output ("PASSED: {0}   FAILED: {1}" -f $passCount, $failCount)
+Write-Output ("========================================")
+if ($failCount -gt 0) { exit 1 }
