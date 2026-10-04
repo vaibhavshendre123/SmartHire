@@ -53,6 +53,19 @@ Check "malformed email -> 400 (validated)" $r.Code 400
 $r = Call POST "/api/v1/auth/register" @{ email="short$x@test.com"; password="123"; role="CANDIDATE" } $null
 Check "password < 6 chars -> 400 (validated)" $r.Code 400
 
+# --- Phase 1 security: privilege escalation + password policy ---
+$r = Call POST "/api/v1/auth/register" @{ email="escalate$sfx@test.com"; password=$pw; role="ADMIN" } $null
+Check "self-registration as ADMIN -> 400" $r.Code 400
+
+$r = Call POST "/api/v1/auth/register" @{ email="commonsfx$sfx@test.com"; password="password123"; role="CANDIDATE" } $null
+Check "common password -> 400" $r.Code 400
+
+$r = Call POST "/api/v1/auth/register" @{ email="Strap$sfx@Example.COM"; password=$pw; role="CANDIDATE" } $null
+Check "mixed-case email registers" $r.Code 201
+
+$r = Call POST "/api/v1/auth/login" @{ email="strap$sfx@example.com"; password=$pw } $null
+Check "login with differently-cased email -> 200" $r.Code 200
+
 $r = Call POST "/api/v1/auth/login" @{ email=$cEmail; password=$pw } $null
 Check "login candidate" $r.Code 200
 $cToken = $r.Data.token
@@ -166,7 +179,14 @@ Check "job title matches" $r.Data.title "QA Engineer $sfx"
 Check "job exposes companyName" $r.Data.companyName "Integration Co"
 
 $r = Call GET "/api/v1/jobs/$draftId" $null $null
-Check "draft reachable by id (existing contract)" $r.Code 200
+Check "draft hidden from anonymous by id -> 404" $r.Code 404
+
+$r = Call GET "/api/v1/jobs/$draftId" $null $rToken
+Check "owner can still read their own draft by id" $r.Code 200
+Check "owner draft keeps DRAFT status" $r.Data.status "DRAFT"
+
+$r = Call GET "/api/v1/jobs/$draftId" $null $cToken
+Check "candidate cannot read someone else's draft -> 404" $r.Code 404
 
 $r = Call GET "/api/v1/jobs/999999" $null $null
 Check "missing job -> 404" $r.Code 404
@@ -184,6 +204,9 @@ Check "application exposes jobId" $r.Data.jobId $jobId
 
 $r = Call POST "/api/v1/applications/apply/$jobId" $null $cToken
 Check "duplicate apply -> 409" $r.Code 409
+
+$r = Call POST "/api/v1/applications/apply/$draftId" $null $cToken
+Check "apply to DRAFT job -> 404" $r.Code 404
 
 $r = Call POST "/api/v1/applications/apply/$jobId" $null $null
 Check "apply w/o token -> 401" $r.Code 401
@@ -261,6 +284,13 @@ Check "candidate changing status -> 403" $r.Code 403
 
 $r = Call PATCH "/api/v1/applications/$appId/status?status=BOGUS" $null $rToken
 Check "invalid status enum -> 400" $r.Code 400
+
+# --- Phase 1 security: application status state machine ---
+$r = Call PATCH "/api/v1/applications/$appId/status?status=APPLIED" $null $rToken
+Check "illegal transition OFFERED -> APPLIED -> 400" $r.Code 400
+
+$r = Call GET "/api/v1/applications/my" $null $cToken
+Check "status unchanged after illegal transition" @($r.Data)[0].status "OFFERED"
 
 # ---------------------------------------------------------------------------
 # 8. PROFILE UPDATE (the previously broken upsert)

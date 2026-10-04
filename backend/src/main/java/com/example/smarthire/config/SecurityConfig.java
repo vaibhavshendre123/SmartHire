@@ -1,9 +1,10 @@
 package com.example.smarthire.config;
 
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
@@ -14,23 +15,53 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
-import java.util.List;
-
+/**
+ * The security filter chain.
+ *
+ * <h2>Single source of truth for endpoint access</h2>
+ *
+ * <p><b>Endpoint-level authorization lives here and nowhere else.</b> The
+ * per-endpoint rules below decide which HTTP method + path each role may
+ * reach, and they run in the filter chain — before the DispatcherServlet — so
+ * an unauthenticated caller is rejected with a JSON 401 without ever
+ * instantiating a controller.</p>
+ *
+ * <p>Previously the same role requirements were duplicated as
+ * {@code @PreAuthorize} annotations on the controllers. Two copies of a
+ * permission rule inevitably drift, and an attacker only needs one of them to
+ * be wrong. Those annotations have been removed; if you need to gate an
+ * endpoint, add it here.</p>
+ *
+ * <p><b>Data-level authorization</b> (does this job/application belong to the
+ * caller?) is a separate concern and lives in the service and controller
+ * helpers, keyed off {@link com.example.smarthire.util.CurrentUser}. That
+ * layer is fail-closed: a missing relationship denies rather than grants.</p>
+ */
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
+@EnableConfigurationProperties(CorsProperties.class)
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
+    private final SecurityProblemHandlers securityProblemHandlers;
+    private final CorsProperties corsProperties;
+    private final boolean apiDocsEnabled;
 
-    public SecurityConfig(JwtAuthFilter jwtAuthFilter) {
+    public SecurityConfig(JwtAuthFilter jwtAuthFilter,
+                          SecurityProblemHandlers securityProblemHandlers,
+                          CorsProperties corsProperties,
+                          @Value("${api-docs.enabled:true}") boolean apiDocsEnabled) {
         this.jwtAuthFilter = jwtAuthFilter;
+        this.securityProblemHandlers = securityProblemHandlers;
+        this.corsProperties = corsProperties;
+        this.apiDocsEnabled = apiDocsEnabled;
     }
 
     @Bean
@@ -46,56 +77,79 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
+            // Bearer tokens in the Authorization header are not sent
+            // automatically by the browser, so CSRF does not apply to them.
+            // The cookie-based endpoints added later opt in explicitly.
             .csrf(csrf -> csrf.disable())
             .cors(Customizer.withDefaults())
-            .authorizeHttpRequests(authz -> authz
-                .requestMatchers("/error").permitAll()
-                .requestMatchers("/api/v1/auth/**").permitAll()
-                .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
+            .authorizeHttpRequests(authz -> {
+                authz
+                    .requestMatchers("/error").permitAll()
+                    .requestMatchers("/api/v1/auth/**").permitAll();
 
-                // Job writes — recruiter/admin only
-                .requestMatchers(HttpMethod.POST, "/api/v1/jobs").hasAnyAuthority("RECRUITER", "ADMIN")
-                .requestMatchers(HttpMethod.PATCH, "/api/v1/jobs/*/status").hasAnyAuthority("RECRUITER", "ADMIN")
+                if (apiDocsEnabled) {
+                    authz.requestMatchers("/swagger-ui.html", "/swagger-ui/**",
+                            "/v3/api-docs", "/v3/api-docs/**").permitAll();
+                }
 
-                // Recruiter-scoped reads — never public, never candidate-accessible
-                .requestMatchers(HttpMethod.GET, "/api/v1/jobs/recruiter/*").hasAnyAuthority("RECRUITER", "ADMIN")
-                .requestMatchers(HttpMethod.GET, "/api/v1/applications/job/*").hasAnyAuthority("RECRUITER", "ADMIN")
-                .requestMatchers(HttpMethod.PATCH, "/api/v1/applications/*/status").hasAnyAuthority("RECRUITER", "ADMIN")
+                authz
+                    // Job writes — recruiter/admin only
+                    .requestMatchers(HttpMethod.POST, "/api/v1/jobs").hasAnyAuthority("RECRUITER", "ADMIN")
+                    .requestMatchers(HttpMethod.PATCH, "/api/v1/jobs/*/status").hasAnyAuthority("RECRUITER", "ADMIN")
 
-                // Own-profile reads/writes require authentication
-                .requestMatchers("/api/v1/profile/**").authenticated()
+                    // Recruiter-scoped reads — never public, never candidate-accessible
+                    .requestMatchers(HttpMethod.GET, "/api/v1/jobs/recruiter/*").hasAnyAuthority("RECRUITER", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/v1/applications/job/*").hasAnyAuthority("RECRUITER", "ADMIN")
+                    .requestMatchers(HttpMethod.PATCH, "/api/v1/applications/*/status").hasAnyAuthority("RECRUITER", "ADMIN")
 
-                // Own applications
-                .requestMatchers("/api/v1/applications/my").authenticated()
-                .requestMatchers(HttpMethod.POST, "/api/v1/applications/apply/*").hasAuthority("CANDIDATE")
+                    // Own-profile reads/writes require authentication
+                    .requestMatchers("/api/v1/profile/**").authenticated()
 
-                // Public job browsing (service layer exposes PUBLISHED only)
-                .requestMatchers(HttpMethod.GET, "/api/v1/jobs/**").permitAll()
+                    // Own applications
+                    .requestMatchers("/api/v1/applications/my").authenticated()
+                    .requestMatchers(HttpMethod.POST, "/api/v1/applications/apply/*").hasAuthority("CANDIDATE")
 
-                .anyRequest().authenticated()
-            )
+                    // Public job browsing. The service layer enforces
+                    // PUBLISHED-only visibility for anonymous/candidate callers;
+                    // owners and admins may still read their own drafts.
+                    .requestMatchers(HttpMethod.GET, "/api/v1/jobs/**").permitAll()
+
+                    .anyRequest().authenticated();
+            })
             .sessionManagement(sess -> sess.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .exceptionHandling(handler -> handler.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+            // Same JSON body as @RestControllerAdvice, instead of an empty
+            // 401 or the container's default HTML error page.
+            .exceptionHandling(handler -> handler
+                    .authenticationEntryPoint(securityProblemHandlers)
+                    .accessDeniedHandler(securityProblemHandlers))
+            .headers(headers -> headers
+                    .httpStrictTransportSecurity(hsts -> hsts
+                            .maxAgeInSeconds(31536000)
+                            .includeSubDomains(true))
+                    .contentTypeOptions(options -> { })
+                    .frameOptions(frame -> frame.deny())
+                    .referrerPolicy(referrer -> referrer
+                            .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER)))
             .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
 
+    /**
+     * Exact-origin allow-list bound from typed {@link CorsProperties}.
+     *
+     * <p>Credentials stay enabled but the origin list can never be
+     * {@code *}: credentialed CORS forbids a wildcard, and an open allow-list
+     * would let any site issue state-changing requests as a logged-in user.</p>
+     */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-
-        // Restrict to configured origins instead of wildcard "*".
-        // A wildcard cannot be used with credentials, and it allows any site
-        // to call the API on behalf of a logged-in user.
-        String origins = System.getenv().getOrDefault("CORS_ALLOWED_ORIGINS",
-                "http://localhost:5173,http://localhost:3000");
-        configuration.setAllowedOrigins(List.of(origins.split("\\s*,\\s*")));
-
-        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        configuration.setAllowedOrigins(corsProperties.getAllowedOrigins());
+        configuration.setAllowedMethods(corsProperties.getAllowedMethods());
+        configuration.setAllowedHeaders(corsProperties.getAllowedHeaders());
         configuration.setAllowCredentials(true);
-        configuration.setMaxAge(3600L);
+        configuration.setMaxAge(corsProperties.getMaxAge());
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);

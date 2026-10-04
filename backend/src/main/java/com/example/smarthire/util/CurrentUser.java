@@ -21,14 +21,43 @@ public final class CurrentUser {
     }
 
     /**
+     * @return true when no real principal is attached (anonymous visitor, or
+     *         Spring Security's {@code anonymousUser} placeholder)
+     *
+     * <p>Callers use this to answer "should this resource look absent?" rather
+     * than letting {@link #email()} throw a 403 — a 403 on an unpublished
+     * resource confirms that it exists.</p>
+     */
+    public static boolean isAnonymous() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getPrincipal() == null || !auth.isAuthenticated()) {
+            return true;
+        }
+        Object principal = auth.getPrincipal();
+        // AnonymousAuthenticationFilter installs the literal "anonymousUser".
+        return principal instanceof String username && "anonymousUser".equals(username);
+    }
+
+    /**
+     * @return the email of the authenticated caller, or {@code null} when the
+     *         caller is anonymous
+     */
+    public static String emailOrNull() {
+        if (isAnonymous()) {
+            return null;
+        }
+        return email();
+    }
+
+    /**
      * @return the email (username) of the authenticated caller
      * @throws ForbiddenException when no authenticated principal is present
      */
     public static String email() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || auth.getPrincipal() == null) {
+        if (isAnonymous()) {
             throw new ForbiddenException("No authenticated user");
         }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         Object principal = auth.getPrincipal();
         if (principal instanceof UserDetails userDetails) {
             return userDetails.getUsername();

@@ -14,9 +14,14 @@ public class RegisterRequest {
     private String email;
 
     @NotBlank(message = "password is required")
-    @Size(min = 6, max = 72, message = "password must be between 6 and 72 characters")
+    @Size(min = 10, max = 72, message = "password must be between 10 and 72 characters")
     private String password;
 
+    /**
+     * Self-registration is limited to the two roles a person can legitimately
+     * choose. {@link Role#ADMIN} is provisioned by an administrator — see
+     * {@code AuthController#register}.
+     */
     @NotNull(message = "role is required")
     private Role role;
 

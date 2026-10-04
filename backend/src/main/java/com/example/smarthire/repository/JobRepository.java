@@ -22,7 +22,11 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                      @Param("location") String location,
                      Pageable pageable);
 
-    List<Job> findByRecruiterId(Long recruiterId);
+    /**
+     * A recruiter's own postings, bounded and ordered by the caller so the
+     * response size is capped and the ordering is deterministic.
+     */
+    List<Job> findByRecruiterId(Long recruiterId, Pageable pageable);
 
     /** Used by the public listing so DRAFT/CLOSED postings are never exposed. */
     Page<Job> findByStatus(JobStatus status, Pageable pageable);

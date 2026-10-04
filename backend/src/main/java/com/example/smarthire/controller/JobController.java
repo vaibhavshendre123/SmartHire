@@ -15,7 +15,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -58,11 +57,11 @@ public class JobController {
     /**
      * GET /jobs/recruiter/{recruiterId}
      *
-     * <p>A recruiter may only list their own postings; an admin may list any.
-     * Previously any authenticated user could read another recruiter's jobs.</p>
+     * <p>Role gating happens in {@code SecurityConfig} (single source of
+     * truth); the check below is <i>data-level</i> — a recruiter may only list
+     * their own postings, an admin may list any.</p>
      */
     @GetMapping("/recruiter/{recruiterId}")
-    @PreAuthorize("hasAnyAuthority('RECRUITER','ADMIN')")
     public ResponseEntity<List<JobResponse>> getJobsByRecruiter(@PathVariable Long recruiterId) {
         assertRecruiterAccess(recruiterId);
         return ResponseEntity.ok(jobService.getJobsByRecruiter(recruiterId));
@@ -78,7 +77,6 @@ public class JobController {
      * post jobs under somebody else's id.</p>
      */
     @PostMapping
-    @PreAuthorize("hasAnyAuthority('RECRUITER','ADMIN')")
     public ResponseEntity<JobResponse> createJob(
             @Valid @RequestBody JobRequest request,
             @RequestParam(required = false) Long recruiterId) {
@@ -88,7 +86,6 @@ public class JobController {
     }
 
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasAnyAuthority('RECRUITER','ADMIN')")
     public ResponseEntity<JobResponse> updateJobStatus(@PathVariable Long id,
                                                        @RequestParam JobStatus status) {
         Job job = jobService.findJob(id);

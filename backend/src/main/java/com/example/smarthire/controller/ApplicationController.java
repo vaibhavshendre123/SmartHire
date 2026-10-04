@@ -11,7 +11,6 @@ import com.example.smarthire.util.CurrentUser;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -56,19 +55,16 @@ public class ApplicationController {
     }
 
     /**
-     * Applications for a job — recruiter/admin only, and only for jobs the
-     * caller owns. Previously any authenticated candidate could enumerate
-     * every applicant for any job.
+     * Applications for a job — role gate lives in {@code SecurityConfig};
+     * the check here is data-level (only the owning recruiter's jobs).
      */
     @GetMapping("/job/{jobId}")
-    @PreAuthorize("hasAnyAuthority('RECRUITER','ADMIN')")
     public ResponseEntity<List<ApplicationResponse>> getApplicationsForJob(@PathVariable Long jobId) {
         assertOwnsJob(jobId);
         return ResponseEntity.ok(applicationService.getApplicationsForJob(jobId));
     }
 
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasAnyAuthority('RECRUITER','ADMIN')")
     public ResponseEntity<ApplicationResponse> updateApplicationStatus(
             @PathVariable Long id,
             @RequestParam ApplicationStatus status) {
@@ -88,24 +84,21 @@ public class ApplicationController {
         }
     }
 
-    /** Ensures the job belongs to the calling recruiter (admins bypass). */
+    /**
+     * Ensures the job belongs to the calling recruiter.
+     *
+     * <p>Delegates to the single ownership rule in {@code JobService} so the
+     * applications endpoints cannot drift from the jobs endpoints — this
+     * helper used to be a second, slightly different copy of the same
+     * check.</p>
+     */
     private void assertOwnsJob(Long jobId) {
-        if (CurrentUser.hasAnyRole("ADMIN")) {
-            return;
-        }
         Job job = jobService.findJob(jobId);
-        if (job.getRecruiter() == null
-                || job.getRecruiter().getUser() == null
-                || !CurrentUser.email().equalsIgnoreCase(job.getRecruiter().getUser().getEmail())) {
-            throw new ForbiddenException("This job does not belong to your account");
-        }
+        jobService.assertJobOwnership(job, CurrentUser.emailOrNull(), CurrentUser.hasAnyRole("ADMIN"));
     }
 
     /** Same ownership rule, reached via the application's job. */
     private void assertOwnsApplicationJob(Long applicationId) {
-        if (CurrentUser.hasAnyRole("ADMIN")) {
-            return;
-        }
         Long jobId = applicationService.findJobIdForApplication(applicationId);
         assertOwnsJob(jobId);
     }

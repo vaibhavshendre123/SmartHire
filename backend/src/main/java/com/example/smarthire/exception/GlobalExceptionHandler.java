@@ -1,37 +1,42 @@
 package com.example.smarthire.exception;
 
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
-import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Converts every exception into a consistent JSON body:
+ * Converts every exception into an RFC 7807 {@link ProblemDetail} body with a
+ * consistent {@code message} extension.
  *
- * <pre>
- * { "timestamp", "status", "error", "message" }
- * </pre>
- *
- * Two hardening rules enforced here:
+ * <p>Three hardening rules are enforced here:</p>
  * <ol>
  *   <li><b>No internal details escape.</b> Hibernate/SQL messages (constraint
  *       names, statement text) are replaced with a generic message and only
  *       logged server-side.</li>
- *   <li><b>Correct status codes.</b> conflicts are 409, authorization failures
- *       403, validation 400, everything unexpected 500 — not 400.</li>
+ *   <li><b>Correct status codes.</b> Previously {@code AccessDeniedException}
+ *       thrown by Spring Security fell through to the {@code RuntimeException}
+ *       catch-all and was reported as a <b>500</b>; authorization failures are
+ *       403 and authentication failures 401.</li>
+ *   <li><b>Generic auth messages.</b> Login failures never disclose whether an
+ *       account exists — every credential failure reads "Invalid email or
+ *       password".</li>
  * </ol>
  */
 @RestControllerAdvice
@@ -46,25 +51,40 @@ public class GlobalExceptionHandler {
     /* ------------------------------ Own exceptions ------------------------- */
 
     @ExceptionHandler(NotFoundException.class)
-    public ResponseEntity<Map<String, Object>> handleNotFound(NotFoundException ex) {
-        return build(HttpStatus.NOT_FOUND, ex.getMessage());
+    public ResponseEntity<ProblemDetail> handleNotFound(NotFoundException ex) {
+        return ProblemDetails.of(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
     @ExceptionHandler(ForbiddenException.class)
-    public ResponseEntity<Map<String, Object>> handleForbidden(ForbiddenException ex) {
-        return build(HttpStatus.FORBIDDEN, ex.getMessage());
+    public ResponseEntity<ProblemDetail> handleForbidden(ForbiddenException ex) {
+        return ProblemDetails.of(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 
     @ExceptionHandler(ConflictException.class)
-    public ResponseEntity<Map<String, Object>> handleConflict(ConflictException ex) {
-        return build(HttpStatus.CONFLICT, ex.getMessage());
+    public ResponseEntity<ProblemDetail> handleConflict(ConflictException ex) {
+        return ProblemDetails.of(HttpStatus.CONFLICT, ex.getMessage());
     }
 
     /* ------------------------------ Spring Security ------------------------ */
 
+    /**
+     * Thrown by access checks in the service/controller layer.
+     *
+     * <p>Without this handler the exception (which roots at
+     * {@link RuntimeException}) was swallowed by the catch-all and returned as
+     * a 500 — turning every authorization denial into a server fault.</p>
+     */
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ProblemDetail> handleAccessDenied(AccessDeniedException ex) {
+        log.warn("Access denied: {}", ex.getMessage());
+        return ProblemDetails.of(HttpStatus.FORBIDDEN, "You do not have permission to perform this action");
+    }
+
+    /** Bad credentials. Never echoes which half of the pair was wrong. */
     @ExceptionHandler(AuthenticationException.class)
-    public ResponseEntity<Map<String, Object>> handleAuthentication(AuthenticationException ex) {
-        return build(HttpStatus.UNAUTHORIZED, ex.getMessage());
+    public ResponseEntity<ProblemDetail> handleAuthentication(AuthenticationException ex) {
+        log.info("Authentication failed: {}", ex.getClass().getSimpleName());
+        return ProblemDetails.of(HttpStatus.UNAUTHORIZED, "Invalid email or password");
     }
 
     /* ------------------------------ Bean validation ------------------------ */
@@ -75,7 +95,7 @@ public class GlobalExceptionHandler {
      * is required".
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, Object>> handleValidation(MethodArgumentNotValidException ex) {
+    public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
         String message = ex.getBindingResult().getFieldErrors().stream()
                 .map(err -> err.getField() + ": " + err.getDefaultMessage())
                 .distinct()
@@ -84,7 +104,18 @@ public class GlobalExceptionHandler {
         if (message.isBlank()) {
             message = "Please check the information you entered and try again.";
         }
-        return build(HttpStatus.BAD_REQUEST, message);
+        return ProblemDetails.of(HttpStatus.BAD_REQUEST, message);
+    }
+
+    /** A single violated {@code @ConstraintViolation} (e.g. on a path variable). */
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ProblemDetail> handleConstraintViolation(ConstraintViolationException ex) {
+        String message = ex.getConstraintViolations().stream()
+                .map(v -> v.getPropertyPath() + ": " + v.getMessage())
+                .distinct()
+                .collect(Collectors.joining(", "));
+        return ProblemDetails.of(HttpStatus.BAD_REQUEST,
+                message.isBlank() ? "The request contains invalid values" : message);
     }
 
     /* ------------------------------ Database ------------------------------- */
@@ -95,9 +126,9 @@ public class GlobalExceptionHandler {
      * reach the client.
      */
     @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResponseEntity<Map<String, Object>> handleDataIntegrity(DataIntegrityViolationException ex) {
+    public ResponseEntity<ProblemDetail> handleDataIntegrity(DataIntegrityViolationException ex) {
         log.warn("Database constraint violated: {}", rootMessage(ex));
-        return build(HttpStatus.CONFLICT,
+        return ProblemDetails.of(HttpStatus.CONFLICT,
                 "The record already exists or conflicts with existing data");
     }
 
@@ -105,48 +136,64 @@ public class GlobalExceptionHandler {
 
     /**
      * A bad path/query parameter type (e.g. {@code status=BOGUS} for an enum,
-     * or {@code id=abc} for a Long). The exception hierarchy roots at
-     * RuntimeException, so without this handler it would fall through to the
-     * catch-all and be reported as a 500.
+     * or {@code id=abc} for a Long). Without an explicit handler this would
+     * fall through to the catch-all and be reported as a 500.
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    public ResponseEntity<Map<String, Object>> handleTypeMismatch(
-            MethodArgumentTypeMismatchException ex) {
-        String name = ex.getName();
-        Object value = ex.getValue();
-        return build(HttpStatus.BAD_REQUEST,
-                "Invalid value '" + value + "' for parameter '" + name + "'");
+    public ResponseEntity<ProblemDetail> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        return ProblemDetails.of(HttpStatus.BAD_REQUEST,
+                "Invalid value '" + ex.getValue() + "' for parameter '" + ex.getName() + "'");
     }
 
     /** Body was not valid JSON, or did not bind to the expected DTO. */
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<Map<String, Object>> handleUnreadable(
-            HttpMessageNotReadableException ex) {
+    public ResponseEntity<ProblemDetail> handleUnreadable(HttpMessageNotReadableException ex) {
         log.warn("Unreadable request body: {}", ex.getMessage());
-        return build(HttpStatus.BAD_REQUEST,
+        return ProblemDetails.of(HttpStatus.BAD_REQUEST,
                 "The request body is missing or malformed");
     }
 
     /** A required @RequestParam was not supplied. */
     @ExceptionHandler(MissingServletRequestParameterException.class)
-    public ResponseEntity<Map<String, Object>> handleMissingParam(
-            MissingServletRequestParameterException ex) {
-        return build(HttpStatus.BAD_REQUEST,
+    public ResponseEntity<ProblemDetail> handleMissingParam(MissingServletRequestParameterException ex) {
+        return ProblemDetails.of(HttpStatus.BAD_REQUEST,
                 "Missing required parameter '" + ex.getParameterName() + "'");
+    }
+
+    /** Wrong HTTP verb for an existing path (e.g. DELETE /jobs). */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex) {
+        return ProblemDetails.of(HttpStatus.METHOD_NOT_ALLOWED,
+                "Method '" + ex.getMethod() + "' is not supported for this endpoint");
+    }
+
+    /** Wrong content type (e.g. text/plain where JSON is required). */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMediaTypeNotSupported(
+            HttpMediaTypeNotSupportedException ex) {
+        return ProblemDetails.of(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Content type '" + ex.getContentType() + "' is not supported. Use application/json");
+    }
+
+    /** Unknown path — previously surfaced through the generic Boot error page. */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ProblemDetail> handleNoResource(NoResourceFoundException ex) {
+        return ProblemDetails.of(HttpStatus.NOT_FOUND, "The requested resource does not exist");
     }
 
     /* ------------------------------ Catch-all ------------------------------ */
 
     @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> handleIllegalArgument(IllegalArgumentException ex) {
-        return build(HttpStatus.BAD_REQUEST, safeMessage(ex));
+    public ResponseEntity<ProblemDetail> handleIllegalArgument(IllegalArgumentException ex) {
+        return ProblemDetails.of(HttpStatus.BAD_REQUEST, safeMessage(ex));
     }
 
     @ExceptionHandler(RuntimeException.class)
-    public ResponseEntity<Map<String, Object>> handleRuntime(RuntimeException ex) {
+    public ResponseEntity<ProblemDetail> handleRuntime(RuntimeException ex) {
         // Anything unrecognised is a server fault, not a client error.
         log.error("Unhandled runtime exception", ex);
-        return build(HttpStatus.INTERNAL_SERVER_ERROR,
+        return ProblemDetails.of(HttpStatus.INTERNAL_SERVER_ERROR,
                 "Something went wrong on the server. Please try again shortly.");
     }
 
@@ -168,14 +215,5 @@ public class GlobalExceptionHandler {
             cause = cause.getCause();
         }
         return String.valueOf(cause.getMessage());
-    }
-
-    private ResponseEntity<Map<String, Object>> build(HttpStatus status, String message) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("timestamp", Instant.now().toString());
-        body.put("status", status.value());
-        body.put("error", status.getReasonPhrase());
-        body.put("message", message);
-        return ResponseEntity.status(status).body(body);
     }
 }
