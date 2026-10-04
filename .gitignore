@@ -1,0 +1,58 @@
+# ===========================================================================
+# SmartHire - monorepo .gitignore
+# ===========================================================================
+
+# ------------------------------- secrets -----------------------------------
+# Local configuration files may contain real credentials and MUST stay out of
+# version control. The committed templates are re-included below.
+backend/src/main/resources/application-local.properties
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+**/*.pem
+**/*.key
+.env
+.env.*
+!.env.example
+
+# ------------------------------- build -------------------------------------
+backend/target/
+frontend/dist/
+frontend/node_modules/
+frontend/.vite/
+*.jar
+!**/src/**/wrapper/maven-wrapper.jar
+
+# ------------------------------- runtime -----------------------------------
+*.log
+logs/
+app.pid
+*.pid
+
+# ------------------------------- IDE / editor ------------------------------
+.idea/
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+.springBeans
+.sts4-cache
+.apt_generated/
+*.iml
+*.iws
+*.ipr
+*.swp
+*~
+
+# ------------------------------- OS ----------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ------------------------------- misc --------------------------------------
+# Generated coverage / analysis output
+**/coverage/
+**/.nyc_output/
+**/jacoco.exec
+dependency-reduced-pom.xml

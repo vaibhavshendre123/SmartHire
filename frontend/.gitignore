@@ -1,0 +1,8 @@
+# Frontend-specific ignores (root .gitignore also covers these; kept local so
+# tooling that only reads the package folder still behaves).
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
