@@ -3,31 +3,39 @@
 > Every endpoint below is derived from the actual controller + DTO source files.
 > Nothing here is assumed.
 >
-> **Status:** the backend has been hardened — see [Security fixes applied](#security-fixes-applied)
-> and [Remaining gaps](#remaining-gaps).
+> **Status:** the backend has been hardened **and** extended with the product
+> surfaces (matching, search, dashboards) — see [Security fixes applied](#security-fixes-applied),
+> [Phase 2 — production readiness](#phase-2--production-readiness) and
+> [Remaining gaps](#remaining-gaps).
 
-## Endpoints (18 total)
+## Endpoints (24 total)
 
 | # | Method | Path | Access | Request | Response |
 |---|--------|------|--------|---------|----------|
-| 1 | POST | `/api/v1/auth/register` | public | `{email,password,role}` role∈`CANDIDATE\|RECRUITER` | `201` plain string; `409` `"Email already registered"`; `400` `@Valid` field errors |
-| 2 | POST | `/api/v1/auth/login` | public | `{email,password}` | `200 {token,email,role}`; `401 {"message":"Bad credentials"}` |
-| 3 | GET | `/api/v1/profile/candidate` | auth | — | `200 CandidateProfileResponse`; `404` when none exists |
-| 4 | POST | `/api/v1/profile/candidate` | auth | `CandidateProfileRequest` | `200 CandidateProfileResponse`; `409` when one already exists |
-| 5 | PUT | `/api/v1/profile/candidate` | auth | `CandidateProfileRequest` | `200 CandidateProfileResponse` — **upsert** (create when absent, update otherwise) |
-| 6 | GET | `/api/v1/profile/recruiter` | auth | — | `200 RecruiterProfileResponse`; `404` when none exists |
-| 7 | POST | `/api/v1/profile/recruiter` | auth | `RecruiterProfileRequest` | `200 RecruiterProfileResponse`; `409` when one already exists |
-| 8 | PUT | `/api/v1/profile/recruiter` | auth | `RecruiterProfileRequest` | `200 RecruiterProfileResponse` — **upsert** |
-| 9 | GET | `/api/v1/jobs` | public | `?page=0&size=10` | `200 Page<JobResponse>` — **PUBLISHED only** |
-| 10 | POST | `/api/v1/jobs` | RECRUITER/ADMIN | `JobRequest` body; `?recruiterId=` optional | `200 JobResponse` (starts `DRAFT`) |
-| 11 | GET | `/api/v1/jobs/search` | public | `?skill=&location=&page=&size=` | `200 Page<JobResponse>` (**PUBLISHED only**) |
-| 12 | GET | `/api/v1/jobs/recruiter/{recruiterId}` | RECRUITER/ADMIN | path id — **must be caller's own id** | `200 JobResponse[]` (raw array, not paged) |
-| 13 | GET | `/api/v1/jobs/{id}` | public | path id | `200 JobResponse`; `404` |
-| 14 | PATCH | `/api/v1/jobs/{id}/status` | RECRUITER/ADMIN, owner | `?status=DRAFT\|PUBLISHED\|CLOSED` | `200 JobResponse` |
-| 15 | POST | `/api/v1/applications/apply/{jobId}` | CANDIDATE | legacy `?candidateEmail=` optional (must match token) | `200 ApplicationResponse`; `409` duplicate; `404` job/profile missing |
-| 16 | GET | `/api/v1/applications/my` | auth | legacy `?candidateEmail=` optional (must match token) | `200 ApplicationResponse[]` sorted matchScore DESC |
-| 17 | GET | `/api/v1/applications/job/{jobId}` | RECRUITER/ADMIN, owner | path id | `200 ApplicationResponse[]` sorted matchScore DESC |
-| 18 | PATCH | `/api/v1/applications/{id}/status` | RECRUITER/ADMIN, owner | `?status=APPLIED\|SHORTLISTED\|REJECTED\|OFFERED` | `200 ApplicationResponse` |
+| 1 | GET | `/health` | public | — | `200 {"status":"UP","database":"UP"}`; `503` when the DB is unreachable |
+| 2 | POST | `/api/v1/auth/register` | public | `{email,password,role}` role∈`CANDIDATE\|RECRUITER` | `201` JSON; `409` `"Email already registered"`; `400` `@Valid` field errors; `429` when throttled |
+| 3 | POST | `/api/v1/auth/login` | public | `{email,password}` | `200 {token,email,role}`; `401 {"message":"Invalid email or password"}`; `429` when throttled |
+| 4 | GET | `/api/v1/auth/me` | auth | — | `200 {email,role}` read from the token's principal |
+| 5 | GET | `/api/v1/profile/candidate` | auth | — | `200 CandidateProfileResponse`; `404` when none exists |
+| 6 | POST | `/api/v1/profile/candidate` | auth | `CandidateProfileRequest` | `200 CandidateProfileResponse`; `409` when one already exists |
+| 7 | PUT | `/api/v1/profile/candidate` | auth | `CandidateProfileRequest` | `200 CandidateProfileResponse` — **upsert** (create when absent, update otherwise) |
+| 8 | GET | `/api/v1/profile/recruiter` | auth | — | `200 RecruiterProfileResponse`; `404` when none exists |
+| 9 | POST | `/api/v1/profile/recruiter` | auth | `RecruiterProfileRequest` | `200 RecruiterProfileResponse`; `409` when one already exists |
+| 10 | PUT | `/api/v1/profile/recruiter` | auth | `RecruiterProfileRequest` | `200 RecruiterProfileResponse` — **upsert** |
+| 11 | GET | `/api/v1/jobs` | public | `?keyword=&skill=&location=&experience=&sort=&page=&size=` | `200 Page<JobResponse>` — **PUBLISHED only** |
+| 12 | GET | `/api/v1/jobs/search` | public | same filters as `/jobs` | `200 Page<JobResponse>` (**PUBLISHED only**), filtered **in the database** |
+| 13 | GET | `/api/v1/jobs/recommended` | CANDIDATE | `?limit=1..50` | `200 RecommendedJobResponse[]` — best matches first, applied-to postings excluded |
+| 14 | GET | `/api/v1/jobs/{id}/match` | CANDIDATE | path id | `200 MatchResult` — score, matched/missing skills, per-component scores and weights |
+| 15 | POST | `/api/v1/jobs` | RECRUITER/ADMIN | `JobRequest` body; `?recruiterId=` optional | `200 JobResponse` (starts `DRAFT`) |
+| 16 | GET | `/api/v1/jobs/recruiter/{recruiterId}` | RECRUITER/ADMIN | path id — **must be caller's own id** | `200 JobResponse[]` (raw array, not paged) |
+| 17 | GET | `/api/v1/jobs/{id}` | public | path id | `200 JobResponse`; `404` |
+| 18 | PATCH | `/api/v1/jobs/{id}/status` | RECRUITER/ADMIN, owner | `?status=DRAFT\|PUBLISHED\|PAUSED\|CLOSED` | `200 JobResponse`; `409` on an illegal transition |
+| 19 | GET | `/api/v1/dashboard/candidate` | CANDIDATE | — | `200 CandidateDashboardResponse` — counts, completion, recent applications, matches |
+| 20 | GET | `/api/v1/dashboard/recruiter` | RECRUITER/ADMIN | — | `200 RecruiterDashboardResponse` — job/pipeline counts + recent rows |
+| 21 | POST | `/api/v1/applications/apply/{jobId}` | CANDIDATE | legacy `?candidateEmail=` optional (must match token) | `200 ApplicationResponse`; `409` duplicate / job closed; `404` job/profile missing; `429` when throttled |
+| 22 | GET | `/api/v1/applications/my` | auth | legacy `?candidateEmail=` optional (must match token) | `200 ApplicationResponse[]` sorted matchScore DESC |
+| 23 | GET | `/api/v1/applications/job/{jobId}` | RECRUITER/ADMIN, owner | path id | `200 ApplicationResponse[]` sorted matchScore DESC |
+| 24 | PATCH | `/api/v1/applications/{id}/status` | RECRUITER/ADMIN, owner | `?status=APPLIED\|SHORTLISTED\|REJECTED\|OFFERED` | `200 ApplicationResponse`; `409` on an illegal transition |
 
 ### Who the caller is
 
@@ -41,29 +49,97 @@ For `POST /jobs`, `recruiterId` is optional. When omitted it is resolved from th
 caller's company profile. When supplied it must match the caller's own profile
 (admins may supply another).
 
+### Job search filters (`/jobs` and `/jobs/search`)
+
+Both routes share one implementation (`JobSpecifications`), so they cannot drift.
+
+| Param | Type | Applied as |
+|-------|------|-----------|
+| `keyword` | string | `LIKE` over title, description, required skills and company name |
+| `skill` | string | `LIKE` over the posting's required skills |
+| `location` | string | `LIKE` over the posting's location |
+| `experience` | int | postings requiring **at most** this many years; a posting that states no requirement matches everyone |
+| `sort` | `NEWEST` \| `OLDEST` \| `RELEVANT` | allow-listed enum — an unknown value is a `400`, never a field name reaching SQL |
+| `page` | int ≥ 0 | 0-based |
+| `size` | 1–100 | values outside the range are clamped |
+
+`RELEVANT` orders by title match, then required-skill match, then company match,
+then recency; without a `keyword` it degrades to `NEWEST`. `%`, `_` and `\` in any
+filter are escaped (`LikePatterns`), so a search for `100%` matches postings
+containing `100%` — not every row.
+
+Every predicate is composed as a bound parameter in the database; only the
+requested page is materialised. Nothing is filtered in Java.
+
 ## DTO shapes (exact fields)
 
 ```js
 JobResponse      { id, title, description, requiredSkills, experienceRequired,
-                   location, salaryRange, status, companyName, createdAt }
+                   location, salaryRange, workMode, status, companyName, createdAt }
 JobRequest       { title, description, requiredSkills, experienceRequired,
-                   location, salaryRange }              // NO employmentType field
-ApplicationResponse { id, jobId, jobTitle, status, matchScore, appliedAt }  // NO candidate info
-CandidateProfileResponse { id, fullName, skills, experienceYears, resumeLink }
+                   location, salaryRange, workMode? }      // workMode optional, no employmentType
+ApplicationResponse { id, jobId, jobTitle, status, matchScore, appliedAt,
+                   candidateName, candidateSkills, candidateExperienceYears,
+                   candidateLocation, resumeLink }         // applicant summary (see below)
+CandidateProfileResponse { id, fullName, skills, experienceYears, resumeLink,
+                   location, preferredWorkMode, expectedSalaryMin, expectedSalaryMax }
 RecruiterProfileResponse { id, companyName, designation }
 AuthResponse     { token, email, role }
+
+MatchResult      { score, matchedSkills[], missingSkills[],
+                   skillsScore, experienceScore, locationScore, salaryScore, workModeScore,
+                   experienceMatch, locationMatch, salaryMatch, workModeMatch,
+                   weights: { component: percent } }
+RecommendedJobResponse { matchScore, matchedSkills[], missingSkills[], job }
+CandidateDashboardResponse { applicationsByStatus{}, totalApplications, profileCompletion,
+                   recentApplications[], recommendedJobs[] }
+RecruiterDashboardResponse { jobsByStatus{}, totalJobs, activeJobs, totalApplications,
+                   shortlistedApplications, newApplications, recentJobs[], recentApplications[] }
 ```
 
 `companyName` on `JobResponse` is resolved from the owning recruiter profile, so it
 follows profile edits automatically. `jobId` on `ApplicationResponse` is what lets the
 UI link a row back to its posting.
 
+The applicant-summary fields on `ApplicationResponse` are the candidate's own
+name/skills/experience/location/CV link. They are only ever returned on rows the
+caller is party to: `/applications/my` returns the caller's own rows, and
+`/applications/job/{id}` requires ownership of that job. No endpoint widens who can
+see them.
+
+`MatchResult.score` is `null`-free 0–100; any `null` *component* means **not
+evaluable** (one side never supplied the data) and its weight is re-normalised
+across the components that exist — it does not mean "no match".
+
 ## Enums
 ```
 Role             CANDIDATE | RECRUITER | ADMIN
-JobStatus        DRAFT | PUBLISHED | CLOSED
+JobStatus        DRAFT | PUBLISHED | PAUSED | CLOSED
 ApplicationStatus APPLIED | SHORTLISTED | REJECTED | OFFERED
+WorkMode         ON_SITE | HYBRID | REMOTE | ANY
+JobSort          NEWEST | OLDEST | RELEVANT
 ```
+
+Job lifecycle (illegal moves are `409` with `code=INVALID_TRANSITION`):
+
+```
+DRAFT ──publish──▶ PUBLISHED ──pause──▶ PAUSED ──close──▶ CLOSED
+  ▲                   │  ▲                │                 │
+  └──unpublish────────┘  └──resume────────┘                 │
+  └──revise─────────────────────────────────────────────────┘
+                                      reopen ──▶ PUBLISHED
+```
+
+| From | Allowed next | Everything else |
+|------|--------------|-----------------|
+| `DRAFT` | `PUBLISHED`, `CLOSED` (and `DRAFT` — re-submitting the current status is a no-op) | `409` |
+| `PUBLISHED` | `PAUSED`, `CLOSED`, `DRAFT` | `409` |
+| `PAUSED` | `PUBLISHED`, `CLOSED` | `409` |
+| `CLOSED` | `PUBLISHED`, `DRAFT` | `409` |
+
+Only `PUBLISHED` accepts applications. `PAUSED` and `DRAFT` report `404` on apply
+(they are not on the public list, so confirming them would leak their existence);
+`CLOSED` reports `409` (it was public earlier, so acknowledging it leaks nothing).
 
 ## Validation (`@Valid`, all request DTOs)
 
@@ -77,22 +153,31 @@ ApplicationStatus APPLIED | SHORTLISTED | REJECTED | OFFERED
 | `experienceRequired` | 0–50 |
 | `resumeLink` | optional, ≤300 chars, **must parse as a URL and start with `http://` or `https://`** |
 | `salaryRange` | optional, bounded length |
+| `location` (candidate profile) | optional, ≤160 chars — feeds the location component of matching |
+| `preferredWorkMode`, `workMode` (job) | optional enum; `null` means "not stated" and removes that component from the score |
+| `expectedSalaryMin/Max` | optional, 0–10000 (LPA); `max ≥ min` is asserted server-side (`@AssertTrue`) |
+| `sort` / `status` query params | must be valid enum constants, otherwise `400` before any query runs |
+
+Optional profile fields are optional **on purpose**: they refine the match score, and a
+candidate who leaves them blank loses those components rather than failing validation.
 
 ## Error body (RFC 7807 `ProblemDetail`)
 
 Content type **`application/problem+json`**. Every error path — controller advice,
-`@Valid`, and the security filter chain — emits the same shape.
+`@Valid`, the security filter chain, and the rate-limit filter — emits the same shape.
 
 ```json
 {
   "type": "about:blank",
-  "title": "Not Found",
-  "status": 404,
-  "detail": "Job not found with id: 999999",
-  "instance": "/api/v1/jobs/999999",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "You have already applied for this job",
+  "instance": "/api/v1/applications/apply/7",
   "timestamp": "2026-10-04T09:31:51.719Z",
-  "error": "Not Found",
-  "message": "Job not found with id: 999999"
+  "error": "Conflict",
+  "message": "You have already applied for this job",
+  "success": false,
+  "code": "ALREADY_APPLIED"
 }
 ```
 
@@ -100,23 +185,52 @@ Content type **`application/problem+json`**. Every error path — controller adv
 `message` is a duplicate of `detail` and is retained deliberately so existing clients that
 read `error.response.data.message` keep working — see [Changelog](#changelog).
 
-| Condition | Status | `detail` |
-|-----------|--------|----------|
-| `@Valid` failure | 400 | `"field: reason, field: reason"` |
-| Bad path/query type (e.g. `status=BOGUS`) | 400 | `"Invalid value 'BOGUS' for parameter 'status'"` |
-| Malformed / unreadable JSON body | 400 | `"The request body is missing or malformed"` |
-| Illegal application status transition | 400 | `"An application cannot move from APPLIED to OFFERED"` |
-| Registration as `ADMIN` | 400 | `"role must be CANDIDATE or RECRUITER…"` |
-| Weak/common password | 400 | password policy message |
-| Unauthenticated (no/invalid/expired token) | 401 | `"Authentication is required…"` / `"Your session is invalid or has expired…"` |
-| Wrong credentials | 401 | `"Invalid email or password"` (never says which half) |
-| Not the owner of the resource | 403 | `"This job does not belong to your account"` |
-| Wrong role / `AccessDeniedException` | 403 | `"You do not have permission to perform this action"` |
-| Duplicate email / profile / application | 409 | specific message |
-| Unique-key violation surfaced by the DB | 409 | `"The record already exists or conflicts with existing data"` |
-| Missing record **or unpublished job seen by a non-owner** | 404 | `"Job not found with id: N"` |
-| Method not allowed / unsupported media type | 405 / 415 | method or content type named |
-| Unknown unhandled exception | 500 | generic message (logged server-side) |
+`code` is the **stable machine-readable identifier**: branch on it, never on prose. It is
+additive, so clients that ignore it are unaffected, and an unknown code must be treated
+as "the generic failure for this HTTP status". Codes in use: `VALIDATION_ERROR`,
+`UNAUTHORIZED`, `INVALID_CREDENTIALS`, `FORBIDDEN`, `NOT_OWNER`, `NOT_FOUND`,
+`JOB_NOT_FOUND`, `PROFILE_NOT_FOUND`, `CONFLICT`, `EMAIL_ALREADY_EXISTS`,
+`ALREADY_APPLIED`, `JOB_CLOSED`, `INVALID_TRANSITION`, `RATE_LIMITED`,
+`METHOD_NOT_ALLOWED`, `UNSUPPORTED_MEDIA_TYPE`, `INTERNAL_ERROR`.
+
+| Condition | Status | `code` | `detail` |
+|-----------|--------|--------|----------|
+| `@Valid` failure | 400 | `VALIDATION_ERROR` | `"field: reason, field: reason"` |
+| Bad path/query type (e.g. `status=BOGUS`) | 400 | `VALIDATION_ERROR` | `"Invalid value 'BOGUS' for parameter 'status'"` |
+| Malformed / unreadable JSON body | 400 | `VALIDATION_ERROR` | `"The request body is missing or malformed"` |
+| Registration as `ADMIN` | 400 | `VALIDATION_ERROR` | `"role must be CANDIDATE or RECRUITER…"` |
+| Weak/common password | 400 | `VALIDATION_ERROR` | password policy message |
+| Unauthenticated (no/invalid/expired token) | 401 | `UNAUTHORIZED` | `"Authentication is required…"` / `"Your session is invalid or has expired…"` |
+| Wrong credentials | 401 | `INVALID_CREDENTIALS` | `"Invalid email or password"` (never says which half) |
+| Not the owner of the resource | 403 | `NOT_OWNER` | `"This job does not belong to your account"` |
+| Wrong role / `AccessDeniedException` | 403 | `FORBIDDEN` | `"You do not have permission to perform this action"` |
+| Duplicate email / profile | 409 | `EMAIL_ALREADY_EXISTS` / `CONFLICT` | specific message |
+| Duplicate application (also the unique-constraint race) | 409 | `ALREADY_APPLIED` | `"You have already applied for this job"` |
+| Applying to a `CLOSED` job | 409 | `JOB_CLOSED` | `"This job is no longer accepting applications"` |
+| Illegal job or application transition | 409 | `INVALID_TRANSITION` | `"A job cannot move from CLOSED to PAUSED"` |
+| Unique-key violation surfaced by the DB | 409 | `CONFLICT` | `"The record already exists or conflicts with existing data"` |
+| Missing record **or unpublished job seen by a non-owner** | 404 | `NOT_FOUND` / `JOB_NOT_FOUND` | `"Job not found with id: N"` |
+| Too many login/register/apply/search requests | 429 | `RATE_LIMITED` | `"Too many requests. Please wait a moment and try again."` + `Retry-After` header |
+| Method not allowed / unsupported media type | 405 / 415 | `METHOD_NOT_ALLOWED` / `UNSUPPORTED_MEDIA_TYPE` | method or content type named |
+| Unknown unhandled exception | 500 | `INTERNAL_ERROR` | generic message (logged server-side) |
+
+An illegal transition is **409, not 400**: the request was well formed, but the record's
+current state makes it impossible.
+
+### Rate limiting
+
+One fixed one-minute window per `(bucket, client address)`, held in memory:
+
+| Bucket | Endpoints | Default limit |
+|--------|-----------|---------------|
+| `auth` | `POST /auth/login`, `POST /auth/register` | 10/min |
+| `apply` | `POST /applications/apply/*` | 30/min |
+| `search` | `GET /jobs`, `GET /jobs/search` | 120/min |
+
+Over the limit → `429` problem+json with `Retry-After`. Client identity is the source
+address; `X-Forwarded-For` is only trusted when `RATE_LIMIT_USE_FORWARDED_FOR=true`, i.e.
+when a proxy you control sets the header — otherwise a caller could spoof it and escape
+their bucket.
 
 Filter-chain rejections come from `SecurityProblemHandlers` and carry an `instance` of the
 request path. They used to be a bare `401` with an empty body and a container HTML error page
@@ -135,6 +249,15 @@ respectively — both now match the advice output exactly.
 | Phase 1 | `POST /applications/apply/{jobId}` rejects non-`PUBLISHED` jobs (404 for `DRAFT`, 409 for `CLOSED`; was 200) | Publish the job before applying. |
 | Phase 1 | `PATCH /applications/{id}/status` enforces a state machine (400 on an illegal jump; was 200) | Follow `APPLIED → SHORTLISTED → OFFERED`, any state → `REJECTED`. Re-setting the current status is still a no-op. |
 | Phase 1 | `resumeLink` accepts only `http(s)://` URLs (400 otherwise; was accepted) | Prefix links with `https://`. |
+| Phase 2 | Error bodies gained `success:false` and `code` (additive) | Read `code` for branching; ignore it if you keyed off `message`. |
+| Phase 2 | Illegal job/application transitions are **409** `INVALID_TRANSITION` (were 400) | Any `400` handling of these messages should accept `409` too. |
+| Phase 2 | `/api/v1/auth/**` narrowed to `POST /register` + `POST /login` (other auth paths require a token) | Only affects new auth endpoints. |
+| Phase 2 | `PATCH /jobs/{id}/status` validates the lifecycle; `PAUSED` added | `CLOSED → PAUSED` and friends are now `409`. The UI's three statuses are unaffected. |
+| Phase 2 | `GET /jobs` and `/jobs/search` gained `keyword`, `experience`, `sort`; ordering is `createdAt` DESC | New params are optional; the existing `skill`/`location`/`page`/`size` contract is unchanged. |
+| Phase 2 | `ApplicationResponse` gained applicant-summary fields (additive) | Existing readers unaffected. |
+| Phase 2 | `JobResponse`/`JobRequest`/profile DTOs gained `workMode` and salary-preference fields (additive) | Optional everywhere; omit them and nothing changes. |
+| Phase 2 | `matchScore` is now the weighted engine's score (was skills-only intersection) | Scores change meaning: 5 components, re-normalised. |
+| Phase 2 | Login/register/apply/search are rate-limited (429 + `Retry-After`) | Set `RATE_LIMIT_*` per environment; `RATE_LIMIT_ENABLED=false` for load tests. |
 
 ## Configuration (environment variables)
 
@@ -150,10 +273,16 @@ in `application-local.properties`, which is gitignored (template: `application-l
 | `DB_PASSWORD` | **none** | DB password |
 | `DB_DDL_AUTO` | `update` | Set to `validate` in production |
 | `JWT_SECRET` | **none** | **Must** be set (`openssl rand -hex 64`). Startup fails if absent or under 32 bytes. |
-| `JWT_EXPIRATION_MS` | `36000000` (10 h) | Token lifetime |
+| `JWT_EXPIRATION_MS` | `36000000` (10 h) | Token lifetime. Honoured by `JwtUtil` (it used to be hardcoded). |
 | `CORS_ALLOWED_ORIGINS` | **none** (validated `@NotEmpty`) | Comma-separated allow-list, bound to typed `CorsProperties` |
 | `SPRING_PROFILES_ACTIVE` | `local` | Selects the dev credential file |
 | `API_DOCS_ENABLED` | `true` | Set `false` in production to remove Swagger/OpenAPI from the deployment |
+| `RATE_LIMIT_ENABLED` | `true` | Master switch; `false` only for deliberate load tests |
+| `RATE_LIMIT_AUTH_PER_MINUTE` | `10` | Login + register attempts per client |
+| `RATE_LIMIT_APPLY_PER_MINUTE` | `30` | Application submissions per client |
+| `RATE_LIMIT_SEARCH_PER_MINUTE` | `120` | Job listing/search requests per client |
+| `RATE_LIMIT_USE_FORWARDED_FOR` | `false` | Trust `X-Forwarded-For` **only** behind a proxy that overwrites it |
+| `SCHEMA_ENUM_WIDENING_ENABLED` | `true` | Startup guard that widens MySQL `ENUM` columns so a new enum value cannot be rejected as *Data truncated* |
 
 The app **refuses to start** when `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` or
 `CORS_ALLOWED_ORIGINS` are unset and no `local` profile is active — there is no fallback
@@ -298,22 +427,180 @@ upgrade brief.
 - **`PATCH …/status` still uses a query parameter.** Moving it to a request body is Phase 2
   item 7; doing both in one step makes the changelog ambiguous.
 
+## Phase 2 — production readiness
+
+Applied on top of the phases above. P0 items first (each one is a real defect or a
+missing safety net, not a nicety), then the P1 product surfaces.
+
+24. **Rate limiting (P0).** Login, registration, application submission and job search
+    now have per-client fixed-window limits and answer `429` with `Retry-After`.
+    Previously there was no throttle of any kind and no `429` handler at all —
+    credential stuffing ran at line speed. Proven by `RateLimitWebTest` (the 4th
+    attempt is a 429 with `code=RATE_LIMITED`, other endpoints stay reachable, a
+    second client address has its own bucket) and `FixedWindowRateLimiterTest`.
+
+25. **Machine-readable error codes (P0).** Every error body now carries `code` and
+    `success:false`. Callers branch on `ALREADY_APPLIED` instead of parsing English.
+
+26. **Job lifecycle state machine (P0).** `PATCH /jobs/{id}/status` wrote whatever
+    value arrived: a `CLOSED` posting could be resurrected, a `DRAFT` jumped straight
+    to `CLOSED`. Transitions are declared once in `JobStatus` and enforced
+    (`409 INVALID_TRANSITION`); `PAUSED` was added as the missing "temporarily
+    offline" state. Proven by `JobStatusTest`.
+
+27. **Duplicate application under concurrency (P0).** The pre-check produced the
+    friendly `409`, but two simultaneous applies both passed it and the loser saw a
+    generic constraint error. The unique `(job_id, candidate_id)` violation is now
+    caught and reported as `409 ALREADY_APPLIED` — so the database stays authoritative
+    and the message stays honest.
+
+28. **`/api/v1/auth/**` was `permitAll()` (P0).** Every *future* auth endpoint would
+    have been public by default. Narrowed to `POST /register` and `POST /login`.
+
+29. **`GET /health` (P0).** Returns `{"status","database"}` only — two booleans, no
+    driver versions, table names or URLs. `503` when the database does not answer.
+    Excluded from request logging so a probe every few seconds cannot drown the log.
+
+30. **`GET /api/v1/auth/me` (P0).** Lets a client re-hydrate its session from the
+    server instead of trusting whatever role is in `localStorage`.
+
+31. **JWT hardening (P0).** Lifetime now comes from `jwt.expiration-ms` (it was a
+    hardcoded 10 hours that ignored the configuration); the key is derived once and
+    **validated at startup** — a secret under 32 bytes fails the boot rather than
+    minting brute-forceable HS256 tokens; the deprecated jjwt 0.9-era string-key API
+    was replaced with `parserBuilder()` + `SecretKey`. Roles are still read from the
+    database per request, so disabling an account takes effect immediately.
+
+32. **Indexes (P0).** `(status, created_at)`, `location`, `recruiter_id` on `jobs`;
+    `candidate_id`, `(job_id, status)`, `applied_at` on `applications` — the exact
+    columns behind the listing, search, dashboard and "my applications" queries.
+
+33. **N+1 queries (P0).** Job listings resolved `recruiter.companyName` with one
+    query per row, and application lists did the same for `job`/`candidate`. Now
+    `@EntityGraph` on the derived queries and `@BatchSize(50)` on the associations, so
+    a page costs one query plus at most one batched follow-up.
+
+34. **Structured request logging (P0).** One line per request: `method`, `path`,
+    `status`, `durationMs`, `requestId` (also returned as `X-Request-Id`). Bodies and
+    headers are never logged — the `Authorization` header holds a bearer token and a
+    login body holds a password. A client-supplied request id is accepted only when it
+    looks like an id, so it cannot be used for log forging.
+
+35. **Job search (P1).** `keyword`, `experience` and an allow-listed `sort`
+    (`NEWEST|OLDEST|RELEVANT`) were added, and filtering moved into the database as a
+    `Specification` with bound parameters — the old implementation loaded rows and
+    filtered them in Java, which does not survive a real catalogue. `LikePatterns`
+    centralises wildcard escaping for every filter.
+
+36. **Matching engine (P1).** `MatchingService` scores skills 50 / experience 20 /
+    location 10 / salary 10 / work mode 10 and explains the number: matched and
+    missing skills, a per-component score, and the weight each contributed. A
+    component one side never supplied returns `null` and is **excluded**, re-normalising
+    the remaining weights — an empty optional field must not drag the score down. The
+    score is computed at apply time (replacing the skills-only intersection) and on
+    demand at `GET /jobs/{id}/match`. `SalaryRange` parses the free-text salary column
+    so no schema change was needed to score it. Proven by `MatchingServiceTest` and
+    `SalaryRangeTest` — including a scaling bug the tests caught (the weighted mean was
+    multiplied by 100 although components are already 0–100, which would have clamped
+    every non-trivial match to 100).
+
+37. **Recommendations (P1).** `GET /jobs/recommended` scores the 200 most recent
+    published postings, drops anything the candidate already applied to, and returns the
+    top N with their evidence. The pool is a deliberate bound: scoring is a few string
+    comparisons per job, so this stays in microseconds while making the endpoint's cost
+    explicit and the replacement point obvious (a precomputed table can slot in behind
+    the same DTO later).
+
+38. **Dashboard aggregates (P1).** `GET /dashboard/candidate` and `/dashboard/recruiter`
+    answer one screen with grouped queries instead of N round-trips — the recruiter page
+    previously fired one request per job. Both are scoped to `CurrentUser`, so there is
+    no parameter to change in order to see someone else's numbers. Profile completion is
+    computed server-side for the same reason: a client that hardcodes the checklist
+    drifts the moment a field is added.
+
+39. **Applicant summary (P1).** `ApplicationResponse` now carries the applicant's name,
+    skills, experience, location and CV link — without it a recruiter could see that
+    *someone* applied but not *who*, making shortlisting impossible. Returned only on
+    rows the caller is party to (own applications, or applications to an owned job).
+
+40. **DTO/validation additions (P1).** `workMode` on jobs; `location`,
+    `preferredWorkMode`, `expectedSalaryMin/Max` on candidate profiles — all optional,
+    all additive, so the completed frontend's payloads are unaffected. The salary band
+    is validated server-side (`max ≥ min`).
+
+41. **Schema drift guard (P0 — found by end-to-end testing, not by unit tests).**
+    Hibernate creates enums as a native MySQL `ENUM(...)`, and `ddl-auto=update` does not
+    reliably keep an existing column in step with a Java enum that has grown. When
+    `JobStatus` gained `PAUSED`, the live column still declared
+    `ENUM('DRAFT','PUBLISHED','CLOSED')`, so `PATCH /jobs/{id}/status?status=PAUSED`
+    failed with *Data truncated for column 'status'* → **500**. No unit test could see
+    that (none of them open MySQL); only the live run did. `EnumColumnGuard` now reads
+    `information_schema` at startup and widens the five enum-typed columns this
+    application writes to `VARCHAR(64)`, copying the column's nullability. It runs on
+    **every** boot — Hibernate's `update` can retype the column back to a native enum —
+    and each run only ever widens columns that are still enums, so it is safe to
+    repeat. It logs every statement it runs and can be disabled with
+    `SCHEMA_ENUM_WIDENING_ENABLED=false`. Fresh databases get the current constants in
+    their DDL, but the guard also stops the same trap recurring with the next status,
+    role or work-mode value.
+
+42. **Tests.** The suite grew to **148 tests across 13 test classes**, all green, and
+    none of them needs MySQL except the full-context smoke test. New coverage: the matching
+    engine, the job lifecycle, the rate limiter (window arithmetic and the web-layer
+    429), salary parsing, LIKE escaping, the search specification, the error envelope
+    (including the 401/403 written outside the advice) and the schema guard.
+
+### What was deliberately not built
+
+Each of these is deferred with a reason rather than half-implemented:
+
+- **Password reset** — needs a mail transport and a token store; without real email
+  delivery it would be a button that silently does nothing. Registration/login are
+  rate-limited instead.
+- **Notifications, saved jobs, saved searches** — the completed frontend has no UI for
+  them, so endpoints would be dead surface area. The dashboard/aggregate design is the
+  place a notification feed would attach.
+- **Resume file upload** — the UI stores a hosted URL and validates it server-side;
+  accepting multipart files means virus scanning, size limits and object storage.
+- **Refresh tokens / rotating sessions** — tokens last `JWT_EXPIRATION_MS` (10 h
+  default); the split is a coordinated frontend + backend change.
+- **Flyway/Liquibase** — the project runs `ddl-auto=update`. Introducing migrations
+  against an existing development database without a baseline is a greater risk than
+  the benefit; see remaining gap 7.
+- **Audit log, caching, WebSockets** — P2 in the brief, and P0/P1 came first.
+
+---
+
 ## Remaining gaps
 
 These are documented rather than faked — the frontend renders a clearly-labelled
 explanation instead of inventing data.
 
-1. **No candidate identity in `ApplicationResponse`.** No name, email or avatar, so the
-   Recruiter Applications page shows job title, status, match score and date only.
+1. ~~**No candidate identity in `ApplicationResponse`.**~~ — **fixed in Phase 2.**
+   Name, skills, experience, location and CV link are returned, but only on rows the
+   caller is party to.
 2. **No `employmentType` field** anywhere in `JobRequest`/`JobResponse` — not rendered.
-3. **No aggregate stats endpoint.** Recruiter dashboard totals are summed client-side from
-   `GET /applications/job/{id}` across the caller's jobs (real data, N+1 requests).
+3. ~~**No aggregate stats endpoint.**~~ — **fixed in Phase 2** (`/api/v1/dashboard/*`).
+   The completed frontend still sums recruiter totals client-side (`1 + N` requests);
+   switching it to the aggregate is a separate frontend change and was deliberately not
+   made here, since the brief was to leave the finished UI alone.
 4. ~~**`GET /jobs/{id}` still returns a `DRAFT` job to anonymous callers.**~~ — **fixed in
    Phase 1.** Now 404 for everyone but the owning recruiter and admins.
 5. **No pagination on `GET /applications/my` or `/applications/job/{id}`.** Capped at 500 rows
    and deterministically ordered; a real `Pageable` response is still owed.
-6. **No refresh tokens.** Tokens last 10 h; expiry ends the session. Access/refresh split is
-   Phase 1 item 2 (in progress).
+6. **No refresh tokens.** Tokens last `JWT_EXPIRATION_MS`; expiry ends the session.
 7. **`ddl-auto=update`** in the default profile — no Flyway/Liquibase migration history.
+   The Phase 2 columns and indexes are applied by Hibernate on startup, and the
+   `EnumColumnGuard` widens enum columns the same way, but neither is a substitute for
+   versioned migrations: they add and widen, they never drop or retype. A real migration
+   tool should replace both.
 8. **Token in `localStorage`**, not an `httpOnly` cookie. Reasonable for a pure API + SPA, but
    `httpOnly` + `SameSite` would be stronger if the API and frontend shared an origin.
+9. **The new product endpoints are unused by the completed frontend**: `/jobs/recommended`,
+   `/jobs/{id}/match`, `/dashboard/*`. They are implemented, documented and tested so the
+   UI can adopt them without another backend pass; until then they are additive surface.
+10. **Rate limiting is per instance and in memory.** Correct for the current single-node
+    deployment; a multi-instance deployment needs a shared store (Redis) before the limits
+    mean what the configuration says they mean.
+11. **Recommendations score a bounded recent window**, not the whole catalogue — see
+    gap/decision note on `RECOMMENDATION_POOL` in Phase 2 item 37.

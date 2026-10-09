@@ -128,6 +128,13 @@ Open <http://localhost:5173>. API docs: <http://localhost:8080/swagger-ui.html>.
 | `JWT_SECRET` | any | **yes outside `local`** | HMAC signing key, >= 32 bytes |
 | `JWT_EXPIRATION_MS` | any | no (`36000000`) | Access-token lifetime |
 | `CORS_ALLOWED_ORIGINS` | any | **yes outside `local`** | Comma-separated browser origins |
+| `API_DOCS_ENABLED` | any | no (`true`) | Set `false` in production to remove Swagger/OpenAPI |
+| `RATE_LIMIT_ENABLED` | any | no (`true`) | Throttle switch; `false` only for deliberate load tests |
+| `RATE_LIMIT_AUTH_PER_MINUTE` | any | no (`10`) | Login + register attempts per client address |
+| `RATE_LIMIT_APPLY_PER_MINUTE` | any | no (`30`) | Application submissions per client address |
+| `RATE_LIMIT_SEARCH_PER_MINUTE` | any | no (`120`) | Job listing/search requests per client address |
+| `RATE_LIMIT_USE_FORWARDED_FOR` | any | no (`false`) | Trust `X-Forwarded-For` only behind a proxy that overwrites it |
+| `SCHEMA_ENUM_WIDENING_ENABLED` | any | no (`true`) | Widens MySQL `ENUM` columns so a new enum value cannot be rejected as *Data truncated* |
 
 Committed configuration contains **no working credentials**. See
 [`backend/src/main/resources/application-local.properties.example`](backend/src/main/resources/application-local.properties.example).
@@ -142,10 +149,18 @@ All routes live under `/api/v1`.
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /auth/register`, `POST /auth/login` |
+| Operations | `GET /health` (public, `{"status","database"}` only) |
+| Auth | `POST /auth/register`, `POST /auth/login` (public), `GET /auth/me` (authenticated) |
 | Profile | `GET/POST/PUT /profile/candidate`, `GET/POST/PUT /profile/recruiter` |
 | Jobs | `GET /jobs`, `POST /jobs`, `GET /jobs/{id}`, `GET /jobs/search`, `GET /jobs/recruiter/{id}`, `PATCH /jobs/{id}/status` |
+| Matching | `GET /jobs/recommended` (candidate), `GET /jobs/{id}/match` (candidate) — explainable score with matched/missing skills and per-component weights |
+| Dashboards | `GET /dashboard/candidate`, `GET /dashboard/recruiter` — grouped counts, no client-side summing |
 | Applications | `POST /applications/apply/{jobId}`, `GET /applications/my`, `GET /applications/job/{jobId}`, `PATCH /applications/{id}/status` |
+
+Every error body carries `code` (a stable machine-readable identifier) alongside the
+RFC 7807 fields, and login/register/apply/search answer `429` with `Retry-After` when a
+client goes too fast. Full list, filters, states and error codes:
+[`docs/API-CONTRACT.md`](docs/API-CONTRACT.md).
 
 ## Tests
 
@@ -159,11 +174,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
 
 # Frontend
 cd frontend
-cmd /c "npm run lint"
+cmd /c "npm run lint"     # exit 0 (15 pre-existing warnings)
 cmd /c "npm run build"
 
 # Frontend - API contract checks (both servers running)
 powershell -ExecutionPolicy Bypass -File .\scripts\integration-test.ps1
+
+# End-to-end: drives the real SPA against the real API (both servers running)
+node scripts\smoke.mjs    # baseline: 97/97
 ```
 
 ## Screenshots
@@ -177,11 +195,17 @@ Progress is tracked here as well as in the commits.
 
 - **Phase 1** - Security. **Done:** registration role restriction, password policy, email
   normalisation, job visibility, fail-closed ownership, status state machine, authorization
-  single source of truth, RFC 7807 errors, input safety, typed CORS, security headers.
-  **Remaining:** JWT refresh rotation + short-lived access tokens, rate limiting, email
-  verification, password reset, dependency scanning.
-- **Phase 2** - Architecture: Flyway, normalised skills, N+1 fixes, pagination, matching
-  service, full-text search, applicant detail view, file upload
+  single source of truth, RFC 7807 errors + machine-readable `code`, input safety, typed
+  CORS, security headers, rate limiting on credential/apply/search endpoints, `/health`,
+  `GET /auth/me`, JWT key validation at startup, schema-drift guard. 148 backend tests.
+  **Remaining:** JWT refresh rotation + short-lived access tokens, email verification,
+  password reset (needs a mail transport), dependency scanning.
+- **Phase 2** - Architecture. **Done:** N+1 fixes, database-side search with escaped
+  LIKE filters and an allow-listed sort, explainable matching engine (50/20/10/10/10),
+  recommendations, dashboard aggregates, applicant detail fields, indexes.
+  **Remaining:** Flyway/Liquibase (replaces `ddl-auto=update` and the enum guard),
+  normalised skills (skills are still free text), pagination on the application lists,
+  resume file upload, notifications/saved jobs (no UI yet).
 - **Phase 3** - Testing: Testcontainers, coverage gate, security matrix tests, Playwright.
   **First item:** replace the `@EnabledIf` skip on `SmarthireApplicationTests` — it skips the
   full-context test on a fresh clone (where the gitignored `application-local.properties`
