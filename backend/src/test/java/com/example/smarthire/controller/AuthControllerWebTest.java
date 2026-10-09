@@ -53,7 +53,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @TestPropertySource(properties = {
         "cors.allowed-origins=http://localhost:5173",
-        "api-docs.enabled=false"
+        "api-docs.enabled=false",
+        // This class fires many register/login requests from one address to
+        // assert on validation; throttling has its own dedicated test.
+        "rate-limit.enabled=false"
 })
 class AuthControllerWebTest {
 
@@ -233,6 +236,25 @@ class AuthControllerWebTest {
         assertThat(body.get("title").asText()).isEqualTo("Bad Request");
         assertThat(body.get("detail").asText()).isNotBlank();
         // The SPA reads data.message — it must survive the ProblemDetail move.
+        assertThat(body.get("message").asText()).isEqualTo(body.get("detail").asText());
+        assertThat(body.get("timestamp").asText()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("a rejection from the security chain carries the same code extension as any other error")
+    void securityErrorsCarryTheMachineReadableCode() throws Exception {
+        // 401/403 are written by the entry point, outside the advice, so they
+        // used to be the one error shape without `code` — clients branching on
+        // it would silently fall through on every session expiry.
+        MvcResult result = mockMvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                .get("/api/v1/anything"))
+                .andExpect(status().isUnauthorized())
+                .andReturn();
+
+        JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
+        assertThat(body.get("code").asText()).isEqualTo("UNAUTHORIZED");
+        assertThat(body.get("success").asBoolean()).isFalse();
         assertThat(body.get("message").asText()).isEqualTo(body.get("detail").asText());
         assertThat(body.get("timestamp").asText()).isNotBlank();
     }

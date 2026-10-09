@@ -7,6 +7,7 @@ import com.example.smarthire.entity.User;
 import com.example.smarthire.enums.Role;
 import com.example.smarthire.exception.ConflictException;
 import com.example.smarthire.repository.UserRepository;
+import com.example.smarthire.util.CurrentUser;
 import com.example.smarthire.util.Emails;
 import com.example.smarthire.util.JwtUtil;
 import com.example.smarthire.util.PasswordPolicy;
@@ -134,5 +135,22 @@ public class AuthController {
                 .findFirst()
                 .orElse(null));
         return ResponseEntity.ok(authResponse);
+    }
+
+    /**
+     * The caller as the server sees them — read from the token's principal,
+     * never from the request.
+     *
+     * <p>Lets a client re-hydrate its session after a reload without trusting
+     * whatever role happens to be sitting in localStorage. Note that a role
+     * change on the server is therefore visible immediately, which is the
+     * whole point: privileges are never taken from the client.</p>
+     */
+    @GetMapping("/me")
+    public ResponseEntity<Map<String, Object>> me() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("email", CurrentUser.email());
+        body.put("role", CurrentUser.primaryAuthority());
+        return ResponseEntity.ok(body);
     }
 }

@@ -15,7 +15,6 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -64,20 +63,11 @@ public class SecurityProblemHandlers implements AuthenticationEntryPoint, Access
             return;
         }
 
-        // Reuse the shared builder so field order and extensions are identical
-        // to the @RestControllerAdvice responses.
+        // Reuse the shared builder, and the shared flattening, so field order,
+        // extensions and the machine-readable code are identical to what the
+        // @RestControllerAdvice and the rate-limit filter emit.
         ResponseEntity<ProblemDetail> entity = ProblemDetails.of(status, message, request.getRequestURI());
-        ProblemDetail body = entity.getBody();
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("type", String.valueOf(body.getType()));
-        payload.put("title", body.getTitle());
-        payload.put("status", body.getStatus());
-        payload.put("detail", body.getDetail());
-        payload.put("instance", body.getInstance());
-        payload.put("error", body.getProperties().get("error"));
-        payload.put("message", body.getProperties().get("message"));
-        payload.put("timestamp", body.getProperties().get("timestamp"));
+        Map<String, Object> payload = ProblemDetails.flatten(entity.getBody());
 
         response.setStatus(status.value());
         response.setContentType(entity.getHeaders().getContentType().toString());

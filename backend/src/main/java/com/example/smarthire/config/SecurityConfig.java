@@ -85,7 +85,13 @@ public class SecurityConfig {
             .authorizeHttpRequests(authz -> {
                 authz
                     .requestMatchers("/error").permitAll()
-                    .requestMatchers("/api/v1/auth/**").permitAll();
+                    // Liveness probe — two booleans, no internals.
+                    .requestMatchers("/health").permitAll()
+                    // Only the two credential endpoints are public. This used
+                    // to be "/api/v1/auth/**", which would have made every
+                    // future auth endpoint public by default.
+                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/register").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll();
 
                 if (apiDocsEnabled) {
                     authz.requestMatchers("/swagger-ui.html", "/swagger-ui/**",
@@ -102,8 +108,19 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.GET, "/api/v1/applications/job/*").hasAnyAuthority("RECRUITER", "ADMIN")
                     .requestMatchers(HttpMethod.PATCH, "/api/v1/applications/*/status").hasAnyAuthority("RECRUITER", "ADMIN")
 
+                    // Personalised job intelligence — a candidate's own
+                    // profile is what gets scored, so these must never fall
+                    // through to the public GET rule below.
+                    .requestMatchers(HttpMethod.GET, "/api/v1/jobs/recommended").hasAuthority("CANDIDATE")
+                    .requestMatchers(HttpMethod.GET, "/api/v1/jobs/*/match").hasAuthority("CANDIDATE")
+
+                    // Dashboards — aggregated reads scoped to the caller
+                    .requestMatchers("/api/v1/dashboard/candidate").hasAuthority("CANDIDATE")
+                    .requestMatchers("/api/v1/dashboard/**").hasAnyAuthority("RECRUITER", "ADMIN")
+
                     // Own-profile reads/writes require authentication
                     .requestMatchers("/api/v1/profile/**").authenticated()
+                    .requestMatchers(HttpMethod.GET, "/api/v1/auth/me").authenticated()
 
                     // Own applications
                     .requestMatchers("/api/v1/applications/my").authenticated()

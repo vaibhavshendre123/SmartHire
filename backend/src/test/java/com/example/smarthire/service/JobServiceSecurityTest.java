@@ -1,14 +1,17 @@
 package com.example.smarthire.service;
 
+import com.example.smarthire.dto.request.JobQuery;
 import com.example.smarthire.dto.response.JobResponse;
 import com.example.smarthire.entity.Job;
 import com.example.smarthire.entity.RecruiterProfile;
 import com.example.smarthire.entity.User;
+import com.example.smarthire.enums.JobSort;
 import com.example.smarthire.enums.JobStatus;
 import com.example.smarthire.exception.ForbiddenException;
 import com.example.smarthire.exception.NotFoundException;
 import com.example.smarthire.repository.JobRepository;
 import com.example.smarthire.repository.RecruiterProfileRepository;
+import com.example.smarthire.util.LikePatterns;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,6 +22,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -27,8 +32,6 @@ import org.springframework.security.core.userdetails.UserDetails;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -171,47 +174,71 @@ class JobServiceSecurityTest {
     /* ------------------------------- search -------------------------------- */
 
     @Test
-    @DisplayName("SQL LIKE wildcards in the skill filter are escaped")
+    @DisplayName("search is executed by the database, not by filtering rows in Java")
+    void searchRunsAsASpecificationQuery() {
+        when(jobRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        jobService.searchJobs(new JobQuery("java", "spring", "Remote", 3, JobSort.NEWEST),
+                PageRequest.of(0, 10));
+
+        verify(jobRepository).findAll(any(Specification.class), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("SQL LIKE wildcards in a filter are escaped before they reach SQL")
     void likeWildcardsAreEscaped() {
-        when(jobRepository.search(any(), anyString(), anyString(), any())).thenReturn(Page.empty());
-
-        jobService.searchJobs("100%", "a_b", PageRequest.of(0, 10));
-
-        ArgumentCaptor<String> skill = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<String> location = ArgumentCaptor.forClass(String.class);
-        verify(jobRepository).search(eq(JobStatus.PUBLISHED), skill.capture(), location.capture(), any());
-
-        assertThat(skill.getValue()).isEqualTo("%100\\%%");
-        assertThat(location.getValue()).isEqualTo("%a\\_b%");
+        assertThat(LikePatterns.contains("100%")).isEqualTo("%100\\%%");
+        assertThat(LikePatterns.contains("a_b")).isEqualTo("%a\\_b%");
     }
 
     @Test
     @DisplayName("an escaped backslash in the query cannot smuggle a wildcard")
     void backslashIsEscapedFirst() {
-        when(jobRepository.search(any(), anyString(), anyString(), any())).thenReturn(Page.empty());
-
-        jobService.searchJobs("a\\%", null, PageRequest.of(0, 10));
-
-        ArgumentCaptor<String> skill = ArgumentCaptor.forClass(String.class);
-        verify(jobRepository).search(eq(JobStatus.PUBLISHED), skill.capture(), anyString(), any());
-
-        // "a\%" -> each backslash doubled, then % escaped -> a\\%
-        assertThat(skill.getValue()).isEqualTo("%a\\\\\\%%");
+        // "a\%" -> backslash doubled first, then % escaped -> a\\\%
+        assertThat(LikePatterns.contains("a\\%")).isEqualTo("%a\\\\\\%%");
     }
 
     @Test
     @DisplayName("a blank search term still matches everything")
     void blankSearchMatchesEverything() {
-        when(jobRepository.search(any(), anyString(), anyString(), any())).thenReturn(Page.empty());
+        assertThat(LikePatterns.contains(null)).isEqualTo("%");
+        assertThat(LikePatterns.contains("  ")).isEqualTo("%");
+    }
 
-        jobService.searchJobs(null, "  ", PageRequest.of(0, 10));
+    @Test
+    @DisplayName("requested ordering reaches the database as an allow-listed sort")
+    void orderingComesFromTheAllowList() {
+        when(jobRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
 
-        ArgumentCaptor<String> skill = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<String> location = ArgumentCaptor.forClass(String.class);
-        verify(jobRepository).search(eq(JobStatus.PUBLISHED), skill.capture(), location.capture(), any());
+        jobService.searchJobs(new JobQuery(null, null, null, null, JobSort.OLDEST),
+                PageRequest.of(2, 5));
 
-        assertThat(skill.getValue()).isEqualTo("%");
-        assertThat(location.getValue()).isEqualTo("%");
+        ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+        verify(jobRepository).findAll(any(Specification.class), pageable.capture());
+
+        Pageable used = pageable.getValue();
+        assertThat(used.getPageNumber()).isEqualTo(2);
+        assertThat(used.getPageSize()).isEqualTo(5);
+        assertThat(used.getSort().getOrderFor("createdAt").isAscending()).isTrue();
+    }
+
+    @Test
+    @DisplayName("relevance ordering is left to the specification, not repeated in the pageable")
+    void relevanceSortLeavesPageableUnsorted() {
+        when(jobRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        jobService.searchJobs(new JobQuery("java", null, null, null, JobSort.RELEVANT),
+                PageRequest.of(0, 10));
+
+        ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+        verify(jobRepository).findAll(any(Specification.class), pageable.capture());
+
+        // A pageable sort would overwrite the criteria ORDER BY and silently
+        // turn "relevant" into "newest".
+        assertThat(pageable.getValue().getSort().isSorted()).isFalse();
     }
 
     /* ------------------------------- helpers ------------------------------- */

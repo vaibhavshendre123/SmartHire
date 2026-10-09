@@ -1,12 +1,14 @@
 package com.example.smarthire.service;
 
 import com.example.smarthire.dto.response.ApplicationResponse;
+import com.example.smarthire.dto.response.MatchResult;
 import com.example.smarthire.entity.Application;
 import com.example.smarthire.entity.CandidateProfile;
 import com.example.smarthire.entity.Job;
 import com.example.smarthire.enums.ApplicationStatus;
 import com.example.smarthire.enums.JobStatus;
 import com.example.smarthire.exception.ConflictException;
+import com.example.smarthire.exception.InvalidTransitionException;
 import com.example.smarthire.exception.NotFoundException;
 import com.example.smarthire.repository.ApplicationRepository;
 import com.example.smarthire.repository.CandidateProfileRepository;
@@ -53,6 +55,9 @@ class ApplicationServiceSecurityTest {
 
     @Mock
     private CandidateProfileRepository candidateProfileRepository;
+
+    @Mock
+    private MatchingService matchingService;
 
     @InjectMocks
     private ApplicationService applicationService;
@@ -120,11 +125,13 @@ class ApplicationServiceSecurityTest {
         when(candidateProfileRepository.findByUserEmail(CANDIDATE))
                 .thenReturn(Optional.of(candidate(3L)));
         when(applicationRepository.existsByJobIdAndCandidateId(7L, 3L)).thenReturn(false);
+        when(matchingService.match(any(), any())).thenReturn(matchResult(80));
 
         ApplicationResponse response = applicationService.applyApplication(7L, CANDIDATE);
 
         assertThat(response.getStatus()).isEqualTo("APPLIED");
         assertThat(response.getJobId()).isEqualTo(7L);
+        assertThat(response.getMatchScore()).isEqualTo(80);
     }
 
     /* --------------------------- state machine ---------------------------- */
@@ -145,7 +152,7 @@ class ApplicationServiceSecurityTest {
         stubExistingApplication(ApplicationStatus.APPLIED);
 
         assertThatThrownBy(() -> applicationService.updateApplicationStatus(1L, ApplicationStatus.OFFERED))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(InvalidTransitionException.class)
                 .hasMessageContaining("APPLIED")
                 .hasMessageContaining("OFFERED");
     }
@@ -156,7 +163,7 @@ class ApplicationServiceSecurityTest {
         stubExistingApplication(ApplicationStatus.REJECTED);
 
         assertThatThrownBy(() -> applicationService.updateApplicationStatus(1L, ApplicationStatus.APPLIED))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(InvalidTransitionException.class);
     }
 
     @Test
@@ -228,5 +235,12 @@ class ApplicationServiceSecurityTest {
         application.setStatus(ApplicationStatus.APPLIED);
         application.setMatchScore(matchScore);
         return application;
+    }
+
+    /** A stubbed match — the engine itself is covered by {@code MatchingServiceTest}. */
+    private MatchResult matchResult(int score) {
+        MatchResult result = new MatchResult();
+        result.setScore(score);
+        return result;
     }
 }

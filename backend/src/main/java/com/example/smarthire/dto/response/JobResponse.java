@@ -1,6 +1,7 @@
 package com.example.smarthire.dto.response;
 
 import com.example.smarthire.enums.JobStatus;
+import com.example.smarthire.enums.WorkMode;
 
 import java.time.LocalDateTime;
 
@@ -12,6 +13,7 @@ public class JobResponse {
     private Integer experienceRequired;
     private String location;
     private String salaryRange;
+    private WorkMode workMode;
     private JobStatus status;
     /** Employer/company name resolved from the owning recruiter profile. */
     private String companyName;
@@ -31,6 +33,8 @@ public class JobResponse {
     public void setLocation(String location) { this.location = location; }
     public String getSalaryRange() { return salaryRange; }
     public void setSalaryRange(String salaryRange) { this.salaryRange = salaryRange; }
+    public WorkMode getWorkMode() { return workMode; }
+    public void setWorkMode(WorkMode workMode) { this.workMode = workMode; }
     public JobStatus getStatus() { return status; }
     public void setStatus(JobStatus status) { this.status = status; }
     public String getCompanyName() { return companyName; }

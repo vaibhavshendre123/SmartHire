@@ -82,6 +82,21 @@ public final class CurrentUser {
     }
 
     /**
+     * @return the caller's granted authority (roles are mutually exclusive in
+     *         this system), or {@code null} when nobody is authenticated
+     */
+    public static String primaryAuthority() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null) {
+            return null;
+        }
+        return auth.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
      * Asserts that the caller owns the given owner-email, or is an ADMIN.
      *
      * @throws ForbiddenException when a non-admin caller tries to act on

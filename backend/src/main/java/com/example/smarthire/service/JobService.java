@@ -1,13 +1,18 @@
 package com.example.smarthire.service;
 
+import com.example.smarthire.dto.request.JobQuery;
 import com.example.smarthire.dto.request.JobRequest;
 import com.example.smarthire.dto.response.JobResponse;
 import com.example.smarthire.entity.Job;
 import com.example.smarthire.entity.RecruiterProfile;
+import com.example.smarthire.enums.JobSort;
 import com.example.smarthire.enums.JobStatus;
+import com.example.smarthire.exception.ApiErrorCode;
 import com.example.smarthire.exception.ForbiddenException;
+import com.example.smarthire.exception.InvalidTransitionException;
 import com.example.smarthire.exception.NotFoundException;
 import com.example.smarthire.repository.JobRepository;
+import com.example.smarthire.repository.JobSpecifications;
 import com.example.smarthire.repository.RecruiterProfileRepository;
 import com.example.smarthire.util.CurrentUser;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,7 +24,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.stream.Collectors;
 
 @Service
@@ -45,14 +49,18 @@ public class JobService {
     /**
      * Public listing.
      *
-     * <p>Only {@code PUBLISHED} jobs are returned. Previously this called
+     * <p>Only {@code PUBLISHED} jobs are returned — previously this called
      * {@code findAll}, which leaked unpublished DRAFT/CLOSED postings to
      * anonymous visitors. Recruiters still see their own drafts through
      * {@code /jobs/recruiter/{id}}.</p>
+     *
+     * <p>Runs through the same specification path as search, so both endpoints
+     * filter, sort and page identically and neither can drift.</p>
      */
     @Transactional(readOnly = true)
-    public Page<JobResponse> getAllJobs(Pageable pageable) {
-        return jobRepository.findByStatus(JobStatus.PUBLISHED, pageable).map(this::toResponse);
+    public Page<JobResponse> getAllJobs(String keyword, String skill, String location,
+                                        Integer experience, JobSort sort, Pageable pageable) {
+        return searchJobs(new JobQuery(keyword, skill, location, experience, sort), pageable);
     }
 
     /**
@@ -71,11 +79,24 @@ public class JobService {
      */
     @Transactional(readOnly = true)
     public JobResponse getJobById(Long jobId) {
+        return toResponse(visibleJob(jobId));
+    }
+
+    /**
+     * The entity behind {@link #getJobById}, for callers that need to score or
+     * mutate it. Same visibility rule, one place.
+     *
+     * @throws NotFoundException when the job does not exist or the caller may
+     *                           not see it
+     */
+    @Transactional(readOnly = true)
+    public Job visibleJob(Long jobId) {
         Job job = findJob(jobId);
         if (canViewUnpublished(job)) {
-            return toResponse(job);
+            return job;
         }
-        throw new NotFoundException("Job not found with id: " + jobId);
+        throw new NotFoundException(
+                "Job not found with id: " + jobId, ApiErrorCode.JOB_NOT_FOUND);
     }
 
     /** True when the caller may see a non-PUBLISHED posting (owner or admin). */
@@ -110,10 +131,38 @@ public class JobService {
                 .orElseThrow(() -> new NotFoundException("Job not found with id: " + jobId));
     }
 
+    /**
+     * Filtered, sorted, paged search over published postings.
+     *
+     * <p>Every predicate is applied by the database (see
+     * {@link JobSpecifications}) and only the requested page is materialised —
+     * the previous implementation loaded rows and filtered them in Java, which
+     * does not scale past a demo dataset.</p>
+     */
     @Transactional(readOnly = true)
-    public Page<JobResponse> searchJobs(String skill, String location, Pageable pageable) {
-        return jobRepository.search(JobStatus.PUBLISHED, toLikePattern(skill), toLikePattern(location), pageable)
+    public Page<JobResponse> searchJobs(JobQuery query, Pageable pageable) {
+        JobQuery safe = query == null ? JobQuery.empty() : query;
+        return jobRepository.findAll(JobSpecifications.from(safe), orderingFor(safe, pageable))
                 .map(this::toResponse);
+    }
+
+    /**
+     * The requested {@link JobSort} as a {@link Pageable} sort.
+     *
+     * <p>Spring Data applies the pageable's sort <i>after</i> the
+     * specification, so it must be empty when the specification itself
+     * ordered by relevance — otherwise the criteria ordering would be
+     * replaced and "relevance" would silently mean "newest".</p>
+     */
+    private Pageable orderingFor(JobQuery query, Pageable pageable) {
+        Sort sort = switch (query.sort()) {
+            case OLDEST -> Sort.by(Sort.Direction.ASC, "createdAt");
+            case RELEVANT -> query.hasNoKeyword()
+                    ? Sort.by(Sort.Direction.DESC, "createdAt")
+                    : Sort.unsorted();
+            case NEWEST -> Sort.by(Sort.Direction.DESC, "createdAt");
+        };
+        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort);
     }
 
     /**
@@ -147,6 +196,7 @@ public class JobService {
         job.setExperienceRequired(request.getExperienceRequired());
         job.setLocation(request.getLocation().trim());
         job.setSalaryRange(trimToNull(request.getSalaryRange()));
+        job.setWorkMode(request.getWorkMode());
         job.setStatus(JobStatus.DRAFT);
 
         return toResponse(jobRepository.save(job));
@@ -181,6 +231,11 @@ public class JobService {
             throw new IllegalArgumentException("status is required");
         }
         Job job = findJob(jobId);
+        JobStatus current = job.getStatus();
+        if (!current.canTransitionTo(status)) {
+            throw new InvalidTransitionException(
+                    "A job cannot move from " + current + " to " + status);
+        }
         job.setStatus(status);
         return toResponse(jobRepository.save(job));
     }
@@ -191,9 +246,10 @@ public class JobService {
 
     /**
      * Single entity → DTO mapping used by every read/write path (previously
-     * duplicated six times).
+     * duplicated six times). Package-private so the recommendation service
+     * can reuse it rather than growing a second, drifting copy.
      */
-    private JobResponse toResponse(Job job) {
+    JobResponse toResponse(Job job) {
         JobResponse response = new JobResponse();
         response.setId(job.getId());
         response.setTitle(job.getTitle());
@@ -202,6 +258,7 @@ public class JobService {
         response.setExperienceRequired(job.getExperienceRequired());
         response.setLocation(job.getLocation());
         response.setSalaryRange(job.getSalaryRange());
+        response.setWorkMode(job.getWorkMode());
         response.setStatus(job.getStatus());
         response.setCreatedAt(job.getCreatedAt());
 
@@ -211,27 +268,6 @@ public class JobService {
             response.setCompanyName(job.getRecruiter().getCompanyName());
         }
         return response;
-    }
-
-    /**
-     * Builds a {@code LIKE} pattern for a user-supplied fragment.
-     *
-     * <p>{@code %} and {@code _} are wildcards in SQL {@code LIKE}. Left
-     * unescaped, a search for {@code "100%"} matches every row, and a search
-     * for {@code "_"} matches every row whose skill list is at least one
-     * character long — turning a search box into a full-table scan with
-     * surprising results. The backslash is escaped first so that escaping is
-     * itself not escapable.</p>
-     */
-    private String toLikePattern(String value) {
-        if (value == null || value.isBlank()) {
-            return "%";
-        }
-        String escaped = value.trim().toLowerCase(Locale.ROOT)
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_");
-        return "%" + escaped + "%";
     }
 
     private String trimToNull(String value) {

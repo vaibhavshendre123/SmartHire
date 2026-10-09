@@ -8,12 +8,17 @@ import org.springframework.http.HttpStatus;
  * for "the state of the resource makes this request impossible" — the old
  * code reported these as 400.
  */
-public class ConflictException extends RuntimeException {
+public class ConflictException extends ApiException {
 
     public ConflictException(String message) {
-        super(message);
+        this(message, ApiErrorCode.CONFLICT);
     }
 
+    public ConflictException(String message, ApiErrorCode code) {
+        super(message, code);
+    }
+
+    @Override
     public HttpStatus getStatus() {
         return HttpStatus.CONFLICT;
     }

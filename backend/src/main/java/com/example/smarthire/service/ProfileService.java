@@ -152,6 +152,10 @@ public class ProfileService {
         profile.setSkills(request.getSkills());
         profile.setExperienceYears(request.getExperienceYears());
         profile.setResumeLink(request.getResumeLink());
+        profile.setLocation(trimToNull(request.getLocation()));
+        profile.setPreferredWorkMode(request.getPreferredWorkMode());
+        profile.setExpectedSalaryMin(request.getExpectedSalaryMin());
+        profile.setExpectedSalaryMax(request.getExpectedSalaryMax());
     }
 
     private void applyRecruiter(RecruiterProfile profile, RecruiterProfileRequest request) {
@@ -166,7 +170,15 @@ public class ProfileService {
         response.setSkills(saved.getSkills());
         response.setExperienceYears(saved.getExperienceYears());
         response.setResumeLink(saved.getResumeLink());
+        response.setLocation(saved.getLocation());
+        response.setPreferredWorkMode(saved.getPreferredWorkMode());
+        response.setExpectedSalaryMin(saved.getExpectedSalaryMin());
+        response.setExpectedSalaryMax(saved.getExpectedSalaryMax());
         return response;
+    }
+
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private RecruiterProfileResponse toRecruiterResponse(RecruiterProfile saved) {

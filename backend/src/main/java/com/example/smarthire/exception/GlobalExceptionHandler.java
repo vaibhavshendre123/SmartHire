@@ -52,17 +52,23 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ProblemDetail> handleNotFound(NotFoundException ex) {
-        return ProblemDetails.of(HttpStatus.NOT_FOUND, ex.getMessage());
+        return ProblemDetails.of(HttpStatus.NOT_FOUND, ex.getMessage(), ex.getCode());
     }
 
     @ExceptionHandler(ForbiddenException.class)
     public ResponseEntity<ProblemDetail> handleForbidden(ForbiddenException ex) {
-        return ProblemDetails.of(HttpStatus.FORBIDDEN, ex.getMessage());
+        return ProblemDetails.of(HttpStatus.FORBIDDEN, ex.getMessage(), ex.getCode());
     }
 
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ProblemDetail> handleConflict(ConflictException ex) {
-        return ProblemDetails.of(HttpStatus.CONFLICT, ex.getMessage());
+        return ProblemDetails.of(HttpStatus.CONFLICT, ex.getMessage(), ex.getCode());
+    }
+
+    /** A well-formed request that the record's current state forbids. */
+    @ExceptionHandler(InvalidTransitionException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidTransition(InvalidTransitionException ex) {
+        return ProblemDetails.of(HttpStatus.CONFLICT, ex.getMessage(), ex.getCode());
     }
 
     /* ------------------------------ Spring Security ------------------------ */
@@ -84,7 +90,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ProblemDetail> handleAuthentication(AuthenticationException ex) {
         log.info("Authentication failed: {}", ex.getClass().getSimpleName());
-        return ProblemDetails.of(HttpStatus.UNAUTHORIZED, "Invalid email or password");
+        return ProblemDetails.of(HttpStatus.UNAUTHORIZED, "Invalid email or password",
+                ApiErrorCode.INVALID_CREDENTIALS);
     }
 
     /* ------------------------------ Bean validation ------------------------ */
@@ -104,7 +111,7 @@ public class GlobalExceptionHandler {
         if (message.isBlank()) {
             message = "Please check the information you entered and try again.";
         }
-        return ProblemDetails.of(HttpStatus.BAD_REQUEST, message);
+        return ProblemDetails.of(HttpStatus.BAD_REQUEST, message, ApiErrorCode.VALIDATION_ERROR);
     }
 
     /** A single violated {@code @ConstraintViolation} (e.g. on a path variable). */

@@ -1,8 +1,16 @@
 package com.example.smarthire.dto.request;
 
+import com.example.smarthire.enums.WorkMode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
+/**
+ * Job payload accepted by {@code POST /api/v1/jobs}.
+ *
+ * <p>Every field the completed frontend sends is here unchanged; the new
+ * {@code workMode} is optional so existing clients (and the seed scripts)
+ * keep working without it.</p>
+ */
 public class JobRequest {
 
     @NotBlank(message = "title is required")
@@ -28,6 +36,9 @@ public class JobRequest {
     @Size(max = 120, message = "salaryRange must be at most 120 characters")
     private String salaryRange;
 
+    /** Optional; {@code null} means the posting does not state one. */
+    private WorkMode workMode;
+
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public String getDescription() { return description; }
@@ -40,4 +51,6 @@ public class JobRequest {
     public void setLocation(String location) { this.location = location; }
     public String getSalaryRange() { return salaryRange; }
     public void setSalaryRange(String salaryRange) { this.salaryRange = salaryRange; }
+    public WorkMode getWorkMode() { return workMode; }
+    public void setWorkMode(WorkMode workMode) { this.workMode = workMode; }
 }
