@@ -5,6 +5,8 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 
@@ -42,7 +44,15 @@ public class Application {
     @BatchSize(size = 50)
     private CandidateProfile candidate;
 
+    /**
+     * Stored as a plain string, never a MySQL {@code ENUM}. The VARCHAR is
+     * pinned with {@code @JdbcTypeCode} so Hibernate stops expecting a native
+     * ENUM from {@link EnumType#STRING}: without it, schema validation fails
+     * and {@code ddl-auto=update} can retype the column back to ENUM, which
+     * rejects any constant added since the column was created.
+     */
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     private ApplicationStatus status = ApplicationStatus.APPLIED;
 
     /** Computed by {@code MatchingService} at apply time; 0–100. */

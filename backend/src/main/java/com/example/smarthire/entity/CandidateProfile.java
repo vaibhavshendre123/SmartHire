@@ -4,6 +4,8 @@ import com.example.smarthire.enums.WorkMode;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -46,7 +48,8 @@ public class CandidateProfile {
 
     /** The only work arrangement the candidate will consider. */
     @Enumerated(EnumType.STRING)
-    @Column(name = "preferred_work_mode", length = 20)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "preferred_work_mode", length = 64)
     private WorkMode preferredWorkMode;
 
     /** Expected CTC lower bound, in lakhs per annum. */

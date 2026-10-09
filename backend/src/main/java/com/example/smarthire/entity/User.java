@@ -4,6 +4,8 @@ import jakarta.persistence.*;
 import com.example.smarthire.enums.Role;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 
@@ -22,7 +24,9 @@ public class User {
     @Column(nullable = false)
     private String password;
 
+    /** VARCHAR, not a native ENUM — see {@link Application#status}. */
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     private Role role;
 
     private LocalDateTime createdAt = LocalDateTime.now();

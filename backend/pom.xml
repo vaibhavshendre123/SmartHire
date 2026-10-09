@@ -29,6 +29,22 @@
 			<artifactId>spring-boot-starter-data-jpa</artifactId>
 		</dependency>
 
+		<!--
+			Version-less on purpose: spring-boot-starter-parent pins the Flyway
+			version it was tested with, so a dependency upgrade and a Flyway
+			upgrade can never drift apart. flyway-mysql is a separate artifact
+			since Flyway 10 (database support left the core artifact); without it
+			migrations fail with "Unsupported Database: MySQL 8.0".
+		-->
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-mysql</artifactId>
+		</dependency>
+
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-security</artifactId>

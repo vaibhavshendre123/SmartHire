@@ -6,6 +6,8 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 
@@ -60,10 +62,13 @@ public class Job {
 
     /** Where the work happens; {@code null} means unspecified. */
     @Enumerated(EnumType.STRING)
-    @Column(name = "work_mode", length = 20)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "work_mode", length = 64)
     private WorkMode workMode;
 
+    /** VARCHAR, not a native ENUM — see {@link Application#status}. */
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     private JobStatus status = JobStatus.DRAFT;
 
     private LocalDateTime createdAt = LocalDateTime.now();
