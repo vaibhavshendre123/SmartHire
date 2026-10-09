@@ -12,11 +12,18 @@
  */
 import puppeteer from 'puppeteer-core'
 import { mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-const BASE = 'http://localhost:5173'
-const API = 'http://localhost:8080'
-const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
-const SHOTS = 'C:\\Users\\Vaibhav\\AppData\\Local\\Temp\\opencode\\smoke'
+// Overridable via env so the same script runs on a developer machine (Edge on
+// Windows) and in CI (Chrome on Linux). Defaults keep local behaviour identical.
+const BASE = process.env.SMOKE_BASE_URL || 'http://localhost:5173'
+const API = process.env.SMOKE_API_URL || 'http://localhost:8080'
+const BROWSER =
+    process.env.SMOKE_BROWSER ||
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+const SHOTS =
+    process.env.SMOKE_SHOTS || join(tmpdir(), 'smarthire-smoke')
 
 mkdirSync(SHOTS, { recursive: true })
 
@@ -253,7 +260,7 @@ if (backendUp) {
 }
 
 const browser = await puppeteer.launch({
-  executablePath: EDGE,
+  executablePath: BROWSER,
   headless: true,
   args: ['--disable-gpu', '--no-sandbox', '--hide-scrollbars'],
 })
