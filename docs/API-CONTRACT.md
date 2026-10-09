@@ -282,7 +282,9 @@ in `application-local.properties`, which is gitignored (template: `application-l
 | `RATE_LIMIT_APPLY_PER_MINUTE` | `30` | Application submissions per client |
 | `RATE_LIMIT_SEARCH_PER_MINUTE` | `120` | Job listing/search requests per client |
 | `RATE_LIMIT_USE_FORWARDED_FOR` | `false` | Trust `X-Forwarded-For` **only** behind a proxy that overwrites it |
-| `SCHEMA_ENUM_WIDENING_ENABLED` | `true` | Startup guard that widens MySQL `ENUM` columns so a new enum value cannot be rejected as *Data truncated* |
+| `FLYWAY_ENABLED` | `true` | Set `false` to skip migrations at startup (e.g. read-only replica) |
+| `FLYWAY_BASELINE_ON_MIGRATE` | `true` | Adopt a database that has the tables but no `flyway_schema_history` instead of failing. Leave `false` on an empty database |
+| `DB_DDL_AUTO` | `validate` | Hibernate schema check against the migrations. Fails startup on drift; never use `update`/`create-drop` once data exists |
 
 The app **refuses to start** when `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` or
 `CORS_ALLOWED_ORIGINS` are unset and no `local` profile is active — there is no fallback
@@ -528,27 +530,33 @@ missing safety net, not a nicety), then the P1 product surfaces.
     all additive, so the completed frontend's payloads are unaffected. The salary band
     is validated server-side (`max ≥ min`).
 
-41. **Schema drift guard (P0 — found by end-to-end testing, not by unit tests).**
+41. **Schema drift guard (P0 — found by end-to-end testing, not by unit tests), later
+    replaced by migrations in Phase 3.**
     Hibernate creates enums as a native MySQL `ENUM(...)`, and `ddl-auto=update` does not
     reliably keep an existing column in step with a Java enum that has grown. When
     `JobStatus` gained `PAUSED`, the live column still declared
     `ENUM('DRAFT','PUBLISHED','CLOSED')`, so `PATCH /jobs/{id}/status?status=PAUSED`
     failed with *Data truncated for column 'status'* → **500**. No unit test could see
-    that (none of them open MySQL); only the live run did. `EnumColumnGuard` now reads
-    `information_schema` at startup and widens the five enum-typed columns this
-    application writes to `VARCHAR(64)`, copying the column's nullability. It runs on
-    **every** boot — Hibernate's `update` can retype the column back to a native enum —
-    and each run only ever widens columns that are still enums, so it is safe to
-    repeat. It logs every statement it runs and can be disabled with
-    `SCHEMA_ENUM_WIDENING_ENABLED=false`. Fresh databases get the current constants in
-    their DDL, but the guard also stops the same trap recurring with the next status,
-    role or work-mode value.
+    that (none of them open MySQL); only the live run did.
 
-42. **Tests.** The suite grew to **148 tests across 13 test classes**, all green, and
+    Phase 2's fix was `EnumColumnGuard`, which widened the five enum-typed columns at
+    startup. **Phase 3 replaced it with versioned migrations and deleted it**, because a
+    runtime guard still left Hibernate free to retype the columns on the next `update`.
+    The current arrangement is stronger and has no moving parts: `V1__baseline_schema.sql`
+    declares all five columns `VARCHAR(64)`, and each entity pins the same with
+    `@JdbcTypeCode(SqlTypes.VARCHAR)` so Hibernate validates them as strings instead of
+    demanding a native `ENUM`. Both sides are required — drop either and `validate` fails
+    at startup, which is now a loud failure rather than a silent 500 at write time.
+
+42. **Tests.** The suite is **143 tests across 18 test classes** (12 files; `MatchingServiceTest`
+    uses `@Nested` classes, which Surefire reports individually), all green, and
     none of them needs MySQL except the full-context smoke test. New coverage: the matching
     engine, the job lifecycle, the rate limiter (window arithmetic and the web-layer
     429), salary parsing, LIKE escaping, the search specification, the error envelope
     (including the 401/403 written outside the advice) and the schema guard.
+    **Phase 3 removed `EnumColumnGuardTest` (5 tests) along with the guard it covered**,
+    which is why the total is 143 and not the 148 reported for Phase 2; the schema
+    contract is now enforced by Flyway plus `ddl-auto=validate`.
 
 ### What was deliberately not built
 
@@ -564,9 +572,8 @@ Each of these is deferred with a reason rather than half-implemented:
   accepting multipart files means virus scanning, size limits and object storage.
 - **Refresh tokens / rotating sessions** — tokens last `JWT_EXPIRATION_MS` (10 h
   default); the split is a coordinated frontend + backend change.
-- **Flyway/Liquibase** — the project runs `ddl-auto=update`. Introducing migrations
-  against an existing development database without a baseline is a greater risk than
-  the benefit; see remaining gap 7.
+- **Flyway/Liquibase** — ~~deliberately deferred~~ **adopted in Phase 3**; see remaining
+  gap 7 for what it does and does not yet cover.
 - **Audit log, caching, WebSockets** — P2 in the brief, and P0/P1 came first.
 
 ---
@@ -589,11 +596,20 @@ explanation instead of inventing data.
 5. **No pagination on `GET /applications/my` or `/applications/job/{id}`.** Capped at 500 rows
    and deterministically ordered; a real `Pageable` response is still owed.
 6. **No refresh tokens.** Tokens last `JWT_EXPIRATION_MS`; expiry ends the session.
-7. **`ddl-auto=update`** in the default profile — no Flyway/Liquibase migration history.
-   The Phase 2 columns and indexes are applied by Hibernate on startup, and the
-   `EnumColumnGuard` widens enum columns the same way, but neither is a substitute for
-   versioned migrations: they add and widen, they never drop or retype. A real migration
-   tool should replace both.
+7. ~~**`ddl-auto=update`** in the default profile - no Flyway/Liquibase migration history.~~
+   **Adopted in Phase 3.** Flyway now owns the schema (`V1__baseline_schema.sql`), and
+   `spring.jpa.hibernate.ddl-auto` defaults to **`validate`** in every profile, so a schema
+   mismatch fails startup instead of silently mutating live tables. `spring.flyway.baseline-on-migrate=true`
+   means an existing database that predates Flyway is adopted at version 1 without dropping data.
+   Two things remain genuinely open:
+   - **The baseline is not yet authoritative.** `V1` was written to match the live database,
+     so a pre-Flyway database is adopted rather than reconciled against it. Until a
+     `db/diff` run confirms they agree, treat the migration files and the deployed schema
+     as two things that happen to match, not one source of truth.
+   - **No migration tooling is wired into the build.** Migrations run automatically at
+     application startup, which is convenient for one instance and wrong for several — two
+     instances racing to migrate is a known failure mode. Production should run
+     `mvn -pl backend flyway:migrate` as a separate deploy step before the app starts.
 8. **Token in `localStorage`**, not an `httpOnly` cookie. Reasonable for a pure API + SPA, but
    `httpOnly` + `SameSite` would be stronger if the API and frontend shared an origin.
 9. **The new product endpoints are unused by the completed frontend**: `/jobs/recommended`,

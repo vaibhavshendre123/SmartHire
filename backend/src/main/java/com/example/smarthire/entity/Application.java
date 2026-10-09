@@ -47,9 +47,11 @@ public class Application {
     /**
      * Stored as a plain string, never a MySQL {@code ENUM}. The VARCHAR is
      * pinned with {@code @JdbcTypeCode} so Hibernate stops expecting a native
-     * ENUM from {@link EnumType#STRING}: without it, schema validation fails
-     * and {@code ddl-auto=update} can retype the column back to ENUM, which
-     * rejects any constant added since the column was created.
+     * ENUM from {@link EnumType#STRING}: without it, {@code ddl-auto=validate}
+     * fails startup outright, because the migration declares this column
+     * {@code VARCHAR(64)}. Both sides are load-bearing — the DDL and this
+     * annotation must agree, or Hibernate either rejects the schema or
+     * rewrites the column.
      */
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)

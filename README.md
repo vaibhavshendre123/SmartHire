@@ -134,7 +134,9 @@ Open <http://localhost:5173>. API docs: <http://localhost:8080/swagger-ui.html>.
 | `RATE_LIMIT_APPLY_PER_MINUTE` | any | no (`30`) | Application submissions per client address |
 | `RATE_LIMIT_SEARCH_PER_MINUTE` | any | no (`120`) | Job listing/search requests per client address |
 | `RATE_LIMIT_USE_FORWARDED_FOR` | any | no (`false`) | Trust `X-Forwarded-For` only behind a proxy that overwrites it |
-| `SCHEMA_ENUM_WIDENING_ENABLED` | any | no (`true`) | Widens MySQL `ENUM` columns so a new enum value cannot be rejected as *Data truncated* |
+| `FLYWAY_ENABLED` | any | no (`true`) | Set `false` to skip migrations at startup (e.g. read-only replica) |
+| `FLYWAY_BASELINE_ON_MIGRATE` | any | no (`true`) | Adopt a database that has the tables but no `flyway_schema_history`, instead of failing. Leave `false` on an empty database |
+| `DB_DDL_AUTO` | any | no (`validate`) | Hibernate schema check. `validate` fails startup on drift; do **not** use `update`/`create-drop` once data exists |
 
 Committed configuration contains **no working credentials**. See
 [`backend/src/main/resources/application-local.properties.example`](backend/src/main/resources/application-local.properties.example).
@@ -197,16 +199,22 @@ Progress is tracked here as well as in the commits.
   normalisation, job visibility, fail-closed ownership, status state machine, authorization
   single source of truth, RFC 7807 errors + machine-readable `code`, input safety, typed
   CORS, security headers, rate limiting on credential/apply/search endpoints, `/health`,
-  `GET /auth/me`, JWT key validation at startup, schema-drift guard. 148 backend tests.
+  `GET /auth/me`, JWT key validation at startup. 143 backend tests.
   **Remaining:** JWT refresh rotation + short-lived access tokens, email verification,
   password reset (needs a mail transport), dependency scanning.
 - **Phase 2** - Architecture. **Done:** N+1 fixes, database-side search with escaped
   LIKE filters and an allow-listed sort, explainable matching engine (50/20/10/10/10),
   recommendations, dashboard aggregates, applicant detail fields, indexes.
-  **Remaining:** Flyway/Liquibase (replaces `ddl-auto=update` and the enum guard),
-  normalised skills (skills are still free text), pagination on the application lists,
-  resume file upload, notifications/saved jobs (no UI yet).
-- **Phase 3** - Testing: Testcontainers, coverage gate, security matrix tests, Playwright.
+  **Remaining:** normalised skills (skills are still free text), pagination on the
+  application lists, resume file upload, notifications/saved jobs (no UI yet).
+- **Phase 3** - Testing + schema management. **Done:** Flyway migrations with
+  `ddl-auto=validate`, which replaces `ddl-auto=update` and the runtime enum-widening
+  guard (the five enum columns are pinned `VARCHAR(64)` at both the DDL and entity
+  level, so adding an enum constant cannot trigger a schema change). CI runs the backend
+  tests, both frontend gates, and the browser smoke suite.**Remaining:** Testcontainers,
+  coverage gate, security matrix tests, Playwright, and moving migrations to a
+  pre-deploy step rather than application startup (they currently run on boot, which is
+  unsafe with more than one instance).
   **First item:** replace the `@EnabledIf` skip on `SmarthireApplicationTests` — it skips the
   full-context test on a fresh clone (where the gitignored `application-local.properties`
   does not exist) rather than failing the build. Testcontainers makes it run everywhere with
