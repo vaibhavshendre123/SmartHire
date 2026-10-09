@@ -17,11 +17,13 @@ import { X } from 'lucide-react'
 export default function Modal({
   open,
   title,
+  description,
   onClose,
   children,
   footer,
   dismissible = true,
   labelledBy = 'modal-title',
+  describedBy = 'modal-description',
 }) {
   const panelRef = useRef(null)
   const lastActiveRef = useRef(null)
@@ -41,7 +43,7 @@ export default function Modal({
     ;(focusable || node)?.focus()
   }, [open])
 
-  // Esc to close + restore focus to the trigger.
+  // Esc to close, Tab is trapped inside, focus returns to the trigger.
   useEffect(() => {
     if (!open) return
 
@@ -49,6 +51,27 @@ export default function Modal({
       if (e.key === 'Escape' && dismissible) {
         e.stopPropagation()
         onClose?.()
+        return
+      }
+
+      if (e.key !== 'Tab') return
+
+      // Focus trap: keep keyboard users inside the dialog.
+      const focusables = panelRef.current?.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )
+      if (!focusables || focusables.length === 0) return
+
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      const active = document.activeElement
+
+      if (e.shiftKey && (active === first || active === panelRef.current)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
       }
     }
 
@@ -88,24 +111,32 @@ export default function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
+        aria-describedby={description ? describedBy : undefined}
         tabIndex={-1}
-        className="relative w-full max-w-lg rounded-xl border border-line
-          bg-surface p-6 shadow-xl outline-none"
+        className="relative max-h-[85vh] w-full overflow-y-auto rounded-xl
+          border border-line bg-surface p-6 shadow-overlay outline-none"
       >
         <div className="flex items-start justify-between gap-4">
-          <h2
-            id={labelledBy}
-            className="text-base font-semibold text-slate-900"
-          >
-            {title}
-          </h2>
+          <div className="min-w-0">
+            <h2
+              id={labelledBy}
+              className="text-base font-semibold text-slate-900"
+            >
+              {title}
+            </h2>
+            {description && (
+              <p id={describedBy} className="mt-1 text-sm text-slate-500">
+                {description}
+              </p>
+            )}
+          </div>
 
           {dismissible && (
             <button
               type="button"
               onClick={() => onClose?.()}
               aria-label="Close dialog"
-              className="-m-1.5 rounded-lg p-1.5 text-slate-400
+              className="-m-1.5 shrink-0 rounded-lg p-1.5 text-slate-400
                 transition-colors hover:bg-slate-100 hover:text-slate-700
                 focus:outline-none focus:ring-2 focus:ring-brand-500/40"
             >

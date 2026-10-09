@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { login as apiLogin, register as apiRegister } from '../api/authApi'
 import {
   tokenStore,
@@ -25,8 +25,24 @@ export function AuthProvider({ children }) {
   const [recruiterId, setRecruiterIdState] = useState(() =>
     recruiterIdStore.get(),
   )
+  const [sessionExpired, setSessionExpired] = useState(false)
 
   const initializing = false
+
+  /**
+   * The Axios interceptor fires this when a request comes back 401 with a
+   * token attached. React state is dropped here so every guarded route
+   * redirects to /login, where the friendly expiry notice is shown.
+   */
+  useEffect(() => {
+    function onExpired() {
+      setToken(null)
+      setUser(null)
+      setSessionExpired(true)
+    }
+    window.addEventListener('smarthire:session-expired', onExpired)
+    return () => window.removeEventListener('smarthire:session-expired', onExpired)
+  }, [])
 
   /** Writes the recruiterId to localStorage and to context state. */
   const setRecruiterId = useCallback((id) => {
@@ -45,6 +61,7 @@ export function AuthProvider({ children }) {
     userStore.set({ email: data.email, role: data.role })
     setToken(data.token)
     setUser({ email: data.email, role: data.role })
+    setSessionExpired(false)
     return data
   }
 
@@ -61,6 +78,7 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('smarthire.candidateProfile')
     setToken(null)
     setUser(null)
+    setSessionExpired(false)
   }
 
   const value = useMemo(
@@ -72,6 +90,7 @@ export function AuthProvider({ children }) {
       isCandidate: user?.role === 'CANDIDATE',
       isRecruiter: user?.role === 'RECRUITER',
       isAdmin: user?.role === 'ADMIN',
+      sessionExpired,
       login,
       register,
       logout,
@@ -79,7 +98,7 @@ export function AuthProvider({ children }) {
       setRecruiterId,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [token, user, initializing, recruiterId, setRecruiterId],
+    [token, user, initializing, recruiterId, setRecruiterId, sessionExpired],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

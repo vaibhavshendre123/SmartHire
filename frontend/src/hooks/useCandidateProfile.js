@@ -4,8 +4,11 @@ import { getCandidateProfile } from '../api/profileApi'
 /**
  * Loads the signed-in candidate's profile from the backend.
  * Returns `null` (not an error) when no profile has been created yet.
+ *
+ * Pass `enabled = false` for views that are not candidate-specific (guests,
+ * recruiters) so no pointless request is made.
  */
-export function useCandidateProfile() {
+export function useCandidateProfile(enabled = true) {
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -14,6 +17,13 @@ export function useCandidateProfile() {
   const refresh = useCallback(() => setReloadKey((k) => k + 1), [])
 
   useEffect(() => {
+    if (!enabled) {
+      setProfile(null)
+      setError(null)
+      setLoading(false)
+      return
+    }
+
     let active = true
     setLoading(true)
     setError(null)
@@ -26,7 +36,7 @@ export function useCandidateProfile() {
     return () => {
       active = false
     }
-  }, [reloadKey])
+  }, [reloadKey, enabled])
 
   return {
     profile,

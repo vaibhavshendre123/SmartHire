@@ -52,6 +52,7 @@ Then open **http://localhost:5173**. API docs: **http://localhost:8080/swagger-u
 npm run build      # production build → dist/ (route-level code splitting)
 npm run preview    # serve the production build
 npm run lint       # oxlint (0 errors)
+npm run smoke      # headless-browser UI smoke test (dev + backend running)
 ```
 
 ### Verify the integration
@@ -67,6 +68,19 @@ profile create/read/update, job CRUD and search, applications, plus the
 authorization rules (IDOR), error-envelope shape, SQL-leak suppression and CORS.
 
 There is also `../backend/scripts/smoke-test.ps1` (17 checks) for the backend on its own.
+
+### Verify the UI in a real browser
+
+```powershell
+npm run smoke
+```
+
+`scripts/smoke.mjs` drives Edge against the running app: it walks every route,
+signs in through the form as a freshly registered candidate and recruiter,
+exercises the profile menu (open / Escape / click-outside), the post-job wizard,
+apply → shortlist, session expiry and the 404 page — and fails on uncaught page
+errors, console errors or horizontal overflow at 320 / 768 / 1920 px. Screenshots
+are written to the system temp folder.
 
 ---
 
@@ -99,8 +113,7 @@ src/
 │
 ├── hooks/
 │   ├── useCandidateProfile.js   # loads GET /profile/candidate (null when absent)
-│   ├── useRecruiterProfile.js   # loads GET /profile/recruiter (source of recruiterId)
-│   └── useDocumentTitle.js      # per-page title helper (Layout handles routes)
+│   └── useRecruiterProfile.js   # loads GET /profile/recruiter (source of recruiterId)
 │
 ├── components/
 │   ├── Layout.jsx           # app shell, route → document title, skip link, Suspense
@@ -116,7 +129,8 @@ src/
 │       ErrorMessage
 │
 ├── pages/
-│   ├── Landing.jsx          # hero, search, why-smarthire, 3 steps, jobs, CTA
+│   ├── Landing.jsx          # hero + product mock, trust bar, skill browse,
+│   │                        # why, steps toggle, latest jobs, recruiter band, CTA
 │   ├── Login.jsx
 │   ├── Register.jsx         # candidate / recruiter role picker
 │   ├── FindJobs.jsx         # search + filters + pagination + all states
@@ -160,7 +174,12 @@ Restrained and professional — one accent colour on a neutral slate base.
 - **Accent:** indigo `brand-600 #4f46e5`, used only for primary actions and links
 - **Surfaces:** white cards on `slate-50` canvas, `slate-200` borders
 - **Status colours:** mapped 1:1 to the backend enums in `index.css`
-- No gradients, no glassmorphism, no oversized type
+- **Gradients:** a limited accent only — landing hero, dark recruiter band,
+  closing CTA and the thin strips that top feature cards
+- **Auth pages** (`/login`, `/register`) sit on a tinted canvas via
+  `.auth-canvas`, applied by `Layout` for those two routes only
+- No glassmorphism, no oversized type; eyebrow labels (`BROWSE`, `HOW IT WORKS`)
+  carry the hierarchy between sections
 
 Fully responsive: desktop → laptop → tablet → mobile, with an intentionally
 designed mobile menu and card layouts (tables convert to cards on small screens).

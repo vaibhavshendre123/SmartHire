@@ -8,7 +8,7 @@ import { JobCardSkeleton } from './ui/LoadingSkeleton'
  */
 export default function RouteFallback() {
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="container-page py-8">
       <div className="skeleton h-7 w-56" />
       <div className="skeleton mt-3 h-4 w-80 max-w-full" />
       <div className="mt-8">

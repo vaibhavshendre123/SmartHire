@@ -9,20 +9,34 @@ import {
   CheckCircle2,
   FileText,
   AlertCircle,
+  Building2,
 } from 'lucide-react'
 import Button from '../components/ui/Button'
 import StatusBadge from '../components/ui/StatusBadge'
 import ErrorMessage from '../components/ui/ErrorMessage'
+import Avatar from '../components/ui/Avatar'
 import { Skeleton } from '../components/ui/LoadingSkeleton'
+import { useToast } from '../components/ui/Toast'
 import { getJob } from '../api/jobApi'
 import { applyToJob, getMyApplications } from '../api/applicationApi'
 import { useAuth } from '../context/AuthContext'
-import { splitSkills, formatDate, postedLabel } from '../utils/format'
+import { useCandidateProfile } from '../hooks/useCandidateProfile'
+import { splitSkills, formatDate, timeAgo, formatSalary } from '../utils/format'
 
 export default function JobDetails() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const toast = useToast()
   const { isAuthenticated, isCandidate, isRecruiter } = useAuth()
+
+  /**
+   * The backend rejects an application when the candidate has no profile yet,
+   * so the panel steers them to complete it instead of failing after a click.
+   */
+  const { profile: myProfile, loading: profileLoading } = useCandidateProfile(
+    isAuthenticated && isCandidate,
+  )
+  const needsProfile = isAuthenticated && isCandidate && !profileLoading && !myProfile
 
   const [job, setJob] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -77,6 +91,7 @@ export default function JobDetails() {
       await applyToJob(job.id)
       setApplied(true)
       setApplySuccess(true)
+      toast.success('Application submitted')
     } catch (e) {
       // 409 "You have already applied for this job" lands here.
       setApplyError(e)
@@ -86,22 +101,95 @@ export default function JobDetails() {
     }
   }
 
+  /* ------------------------------ Apply panel ------------------------------ */
+  const applyPrimary = job ? (
+    <>
+      {!isAuthenticated ? (
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={() => navigate('/login', { state: { from: `/jobs/${id}` } })}
+        >
+          Sign in to apply
+        </Button>
+      ) : isRecruiter ? (
+        <p className="text-center text-xs leading-relaxed text-slate-400">
+          Recruiter accounts can’t apply to jobs. Switch to a candidate account
+          to submit an application.
+        </p>
+      ) : applied ? (
+        <div className="flex flex-col items-center gap-2 rounded-lg border
+          border-green-200 bg-green-50 px-4 py-3 text-center">
+          <CheckCircle2 className="h-6 w-6 text-green-600" aria-hidden="true" />
+          <span className="text-sm font-semibold text-green-800">
+            Application submitted
+          </span>
+          <Link
+            to="/candidate/applications"
+            className="text-xs font-medium text-brand-700 hover:text-brand-800"
+          >
+            Track it in My Applications
+          </Link>
+        </div>
+      ) : needsProfile ? (
+        <>
+          <Button
+            size="lg"
+            className="w-full"
+            onClick={() => navigate('/candidate/profile')}
+          >
+            Complete your profile
+          </Button>
+          <p className="mt-2 text-center text-xs leading-relaxed text-slate-500">
+            Your profile is what recruiters see — it&apos;s required before you
+            can apply.
+          </p>
+        </>
+      ) : (
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={handleApply}
+          loading={applying}
+          disabled={checkingApplied}
+        >
+          {applying ? 'Applying…' : 'Apply Now'}
+        </Button>
+      )}
+    </>
+  ) : null
+
+  const applyHint =
+    job && isAuthenticated && !isRecruiter && !applied && !needsProfile && (
+    <Link
+      to="/candidate/applications"
+      className="mt-2 block text-center text-xs font-medium text-brand-700
+        transition-colors hover:text-brand-800"
+    >
+      Track in My Applications
+    </Link>
+  )
+
   /* ------------------------------- Loading ------------------------------- */
   if (loading) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="container-page py-8">
         <Skeleton className="h-4 w-24" />
-        <Skeleton className="mt-6 h-8 w-2/3" />
-        <Skeleton className="mt-3 h-4 w-1/3" />
-        <div className="mt-6 flex gap-2">
-          <Skeleton className="h-7 w-24 rounded-full" />
-          <Skeleton className="h-7 w-28 rounded-full" />
-        </div>
-        <div className="mt-8 space-y-3 rounded-xl border border-line bg-surface p-6">
-          <Skeleton className="h-4 w-full" />
-          <Skeleton className="h-4 w-11/12" />
-          <Skeleton className="h-4 w-4/5" />
-          <Skeleton className="h-4 w-2/3" />
+        <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_320px]">
+          <div className="space-y-3">
+            <Skeleton className="h-8 w-2/3" />
+            <Skeleton className="h-4 w-1/3" />
+            <div className="mt-6 space-y-3 rounded-xl border border-line bg-surface p-6">
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-11/12" />
+              <Skeleton className="h-4 w-4/5" />
+              <Skeleton className="h-4 w-2/3" />
+            </div>
+          </div>
+          <div className="h-48 rounded-xl border border-line bg-surface p-6">
+            <Skeleton className="h-11 w-full" />
+            <Skeleton className="mt-3 h-4 w-2/3" />
+          </div>
         </div>
       </div>
     )
@@ -111,11 +199,11 @@ export default function JobDetails() {
   if (error) {
     const notFound = error.response?.status === 404
     return (
-      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
+      <div className="container-page py-12">
         <Link
           to="/jobs"
           className="inline-flex items-center gap-1.5 text-sm font-medium
-            text-slate-500 hover:text-slate-900"
+            text-slate-500 transition-colors hover:text-slate-900"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to jobs
         </Link>
@@ -150,10 +238,12 @@ export default function JobDetails() {
   if (!job) return null
 
   const skills = splitSkills(job.requiredSkills)
-  const posted = postedLabel(job.createdAt)
+  const posted = timeAgo(job.createdAt) || formatDate(job.createdAt)
+  const salary = formatSalary(job.salaryRange)
+  const showApplyPanel = !isRecruiter
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="container-page py-6 pb-28 sm:pb-8">
       <Link
         to="/jobs"
         className="inline-flex items-center gap-1.5 text-sm font-medium
@@ -162,189 +252,200 @@ export default function JobDetails() {
         <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to jobs
       </Link>
 
-      {/* -------------------------------- Header ------------------------------- */}
-      <header className="mt-5 rounded-xl border border-line bg-surface p-6 shadow-sm">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-                {job.title}
-              </h1>
-              <StatusBadge status={job.status} />
+      <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_320px]">
+        {/* ----------------------------- Main column ----------------------------- */}
+        <div className="min-w-0">
+          {/* Header */}
+          <header
+            className="rounded-2xl border border-white/80 p-6 shadow-raised"
+            style={{ backgroundImage: 'linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%)' }}
+          >
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">
+              Job details
+            </p>
+            <div className="mt-4 flex items-start gap-4">
+              <Avatar name={job.companyName || job.title} size="lg" className="mt-0.5" />
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+                    {job.title}
+                  </h1>
+                  <StatusBadge status={job.status} />
+                </div>
+
+                {job.companyName && (
+                  <p className="mt-1 text-sm font-medium text-slate-600">
+                    {job.companyName}
+                  </p>
+                )}
+              </div>
             </div>
 
-            {job.companyName && (
-              <p className="mt-1 text-sm font-medium text-slate-600">
-                {job.companyName}
+            <div className="mt-5 grid gap-3 border-t border-line pt-4
+              sm:grid-cols-2">
+              <Meta icon={MapPin} label="Location" value={job.location} />
+              <Meta
+                icon={Briefcase}
+                label="Experience"
+                value={
+                  job.experienceRequired != null
+                    ? `${job.experienceRequired}+ years`
+                    : null
+                }
+              />
+              <Meta icon={IndianRupee} label="Salary" value={salary} />
+              <Meta icon={Clock} label="Posted" value={formatDate(job.createdAt)} />
+            </div>
+          </header>
+
+          {/* Description */}
+          <section className="mt-5 rounded-2xl border border-line bg-surface p-6 shadow-card">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+              <FileText className="h-5 w-5 text-slate-400" aria-hidden="true" />
+              About the role
+            </h2>
+
+            {job.description ? (
+              <div className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-600">
+                {job.description}
+              </div>
+            ) : (
+              <p className="mt-3 text-sm italic text-slate-400">
+                No description has been provided for this role yet.
               </p>
             )}
+          </section>
 
-            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-500">
-              {job.location && (
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                  {job.location}
-                </span>
-              )}
-              {job.salaryRange && (
-                <span className="inline-flex items-center gap-1.5">
-                  <IndianRupee className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                  {job.salaryRange}
-                </span>
-              )}
-              {job.experienceRequired != null && (
-                <span className="inline-flex items-center gap-1.5">
-                  <Briefcase className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                  {job.experienceRequired}+ years experience
-                </span>
-              )}
-              {posted && (
-                <span className="inline-flex items-center gap-1.5">
-                  <Clock className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                  {posted}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Action — candidates only. Recruiters never see apply controls. */}
-          {!isRecruiter && (
-            <div className="shrink-0 sm:pl-4">
-              {!isAuthenticated ? (
-                <div className="flex flex-col gap-2">
-                  <Button
-                    onClick={() => navigate('/login', { state: { from: `/jobs/${id}` } })}
+          {/* Skills */}
+          <section className="mt-5 rounded-2xl border border-line bg-surface p-6 shadow-card">
+            <h2 className="text-base font-semibold text-slate-900">
+              Required skills
+            </h2>
+            {skills.length > 0 ? (
+              <ul className="mt-3 flex flex-wrap gap-2">
+                {skills.map((s) => (
+                  <li
+                    key={s}
+                    className="rounded-md bg-slate-100 px-2.5 py-1.5 text-sm
+                      font-medium text-slate-700"
                   >
-                    Login to Apply
-                  </Button>
-                  <p className="text-center text-xs text-slate-400">
-                    Required to apply
-                  </p>
-                </div>
-              ) : !isCandidate ? (
-                <p className="max-w-[180px] text-xs text-slate-400">
-                  Only candidate accounts can apply.
+                    {s}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm italic text-slate-400">
+                No specific skills listed for this role.
+              </p>
+            )}
+          </section>
+
+          {/* Company + details */}
+          <section className="mt-5 rounded-2xl border border-line bg-surface p-6 shadow-card">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+              <Building2 className="h-5 w-5 text-slate-400" aria-hidden="true" />
+              About the company
+            </h2>
+            <div className="mt-3 flex items-center gap-3">
+              <Avatar name={job.companyName || job.title} size="md" />
+              <div>
+                <p className="text-sm font-medium text-slate-900">
+                  {job.companyName || 'Company not set'}
                 </p>
-              ) : applied ? (
-                <div className="flex items-center gap-2 rounded-lg border
-                  border-green-200 bg-green-50 px-4 py-2.5">
-                  <CheckCircle2 className="h-5 w-5 text-green-600" aria-hidden="true" />
-                  <span className="text-sm font-medium text-green-800">
-                    Application Submitted
-                  </span>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <Button
-                    onClick={handleApply}
-                    loading={applying}
-                    disabled={checkingApplied}
-                    size="lg"
-                  >
-                    {applying ? 'Applying…' : 'Apply Now'}
-                  </Button>
-                  <Link
-                    to="/candidate/applications"
-                    className="text-center text-xs font-medium text-brand-700
-                      hover:text-brand-800"
-                  >
-                    Track in My Applications
-                  </Link>
-                </div>
-              )}
+                <p className="text-xs text-slate-500">
+                  {job.location ? `Based in ${job.location}` : 'Location not set'}
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-4 border-t border-line pt-4 text-xs text-slate-500">
+              {applied
+                ? 'You have already applied — track its progress in My Applications.'
+                : needsProfile
+                  ? 'Complete your profile, then apply to share it with the hiring team.'
+                  : 'Apply to share your profile and match score with the hiring team.'}
+            </p>
+          </section>
+
+          {/* Inline feedback */}
+          {applySuccess && applied && (
+            <div className="mt-5 flex items-start gap-2.5 rounded-lg border
+              border-green-200 bg-green-50 px-4 py-3">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-600" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-medium text-green-800">
+                  Application submitted
+                </p>
+                <p className="mt-0.5 text-sm text-green-700">
+                  Your application is with the recruiter — track its status in
+                  My Applications.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {applyError && (
+            <div className="mt-5">
+              <ErrorMessage error={applyError} />
             </div>
           )}
         </div>
 
-        {/* Feedback banners */}
-        {applySuccess && (
-          <div className="mt-5 flex items-start gap-2.5 rounded-lg border
-            border-green-200 bg-green-50 px-4 py-3">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-600" aria-hidden="true" />
-            <p className="text-sm text-green-800">
-              Your application was submitted. You can track its status in
-              My Applications.
-            </p>
-          </div>
+        {/* --------------------------- Action panel ----------------------------- */}
+        {showApplyPanel && (
+          <aside className="hidden lg:block">
+            <div className="sticky top-24 overflow-hidden rounded-2xl border
+              border-white/80 bg-surface p-5 shadow-raised">
+              <div
+                className="-mx-5 -mt-5 mb-5 h-1.5"
+                style={{ backgroundImage: 'linear-gradient(90deg, #4f46e5, #9333ea)' }}
+                aria-hidden="true"
+              />
+              <div className="flex flex-col gap-1.5">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  Apply for this role
+                </p>
+                <div className="mt-1">
+                  {applyPrimary}
+                  {applyHint}
+                </div>
+              </div>
+
+              <dl className="mt-5 space-y-3 border-t border-line pt-4 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-slate-500">Posted</dt>
+                  <dd className="font-medium text-slate-700">{posted || '—'}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-slate-500">Job ID</dt>
+                  <dd className="font-medium text-slate-700">#{job.id}</dd>
+                </div>
+              </dl>
+            </div>
+          </aside>
         )}
+      </div>
 
-        {applyError && (
-          <div className="mt-5">
-            <ErrorMessage error={applyError} />
-          </div>
-        )}
-      </header>
-
-      {/* ------------------------------ Description ---------------------------- */}
-      <section className="mt-5 rounded-xl border border-line bg-surface p-6 shadow-sm">
-        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-          <FileText className="h-5 w-5 text-slate-400" aria-hidden="true" />
-          Job description
-        </h2>
-
-        {job.description ? (
-          <div className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-600">
-            {job.description}
-          </div>
-        ) : (
-          <p className="mt-3 text-sm italic text-slate-400">
-            No description provided for this role.
-          </p>
-        )}
-      </section>
-
-      {/* -------------------------------- Skills ------------------------------- */}
-      <section className="mt-5 rounded-xl border border-line bg-surface p-6 shadow-sm">
-        <h2 className="text-base font-semibold text-slate-900">Required skills</h2>
-        {skills.length > 0 ? (
-          <ul className="mt-3 flex flex-wrap gap-2">
-            {skills.map((s) => (
-              <li
-                key={s}
-                className="rounded-md bg-slate-100 px-2.5 py-1.5 text-sm
-                  font-medium text-slate-700"
-              >
-                {s}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm italic text-slate-400">
-            No specific skills listed.
-          </p>
-        )}
-      </section>
-
-      {/* ------------------------------- Details ------------------------------- */}
-      <section className="mt-5 rounded-xl border border-line bg-surface p-6 shadow-sm">
-        <h2 className="text-base font-semibold text-slate-900">Job details</h2>
-        <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
-          <Detail label="Status" value={<StatusBadge status={job.status} />} />
-          <Detail
-            label="Experience required"
-            value={
-              job.experienceRequired != null
-                ? `${job.experienceRequired}+ years`
-                : '—'
-            }
-          />
-          <Detail label="Company" value={job.companyName || '—'} />
-          <Detail label="Location" value={job.location || '—'} />
-          <Detail label="Salary" value={job.salaryRange || '—'} />
-          <Detail label="Posted" value={formatDate(job.createdAt) || '—'} />
-          <Detail label="Job ID" value={`#${job.id}`} />
-        </dl>
-      </section>
+      {/* Mobile bottom action bar */}
+      {showApplyPanel && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line
+          bg-surface/95 px-4 py-3 backdrop-blur lg:hidden">
+          <div className="mx-auto max-w-3xl">{applyPrimary}</div>
+        </div>
+      )}
     </div>
   )
 }
 
-function Detail({ label, value }) {
+/** Icon + label + value line used in the job header. */
+function Meta({ icon: Icon, label, value }) {
+  if (!value) return null
   return (
-    <div className="flex items-center justify-between gap-4 border-b
-      border-line pb-2.5 sm:border-b-0 sm:pb-0">
-      <dt className="text-sm text-slate-500">{label}</dt>
-      <dd className="text-sm font-medium text-slate-900">{value}</dd>
+    <div className="flex items-center gap-2 text-sm">
+      <Icon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+      <span className="text-slate-400">{label}</span>
+      <span className="ml-auto font-medium text-slate-700">{value}</span>
     </div>
   )
 }

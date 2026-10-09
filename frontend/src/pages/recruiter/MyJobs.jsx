@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Plus,
@@ -7,6 +7,8 @@ import {
   MapPin,
   IndianRupee,
   Clock,
+  Search,
+  Users,
 } from 'lucide-react'
 import PageHeader from '../../components/ui/PageHeader'
 import StatusBadge from '../../components/ui/StatusBadge'
@@ -15,15 +17,19 @@ import ErrorMessage from '../../components/ui/ErrorMessage'
 import EmptyState from '../../components/ui/EmptyState'
 import Modal from '../../components/ui/Modal'
 import { RowSkeleton } from '../../components/ui/LoadingSkeleton'
+import { useToast } from '../../components/ui/Toast'
 import { getJobsByRecruiter, updateJobStatus } from '../../api/jobApi'
 import { useRecruiterProfile } from '../../hooks/useRecruiterProfile'
-import { postedLabel, splitSkills } from '../../utils/format'
+import { postedLabel, splitSkills, formatSalary } from '../../utils/format'
 
 const JOB_STATUSES = ['DRAFT', 'PUBLISHED', 'CLOSED']
 
 /**
  * GET /api/v1/jobs/recruiter/{recruiterId}
  * PATCH /api/v1/jobs/{id}/status?status=DRAFT|PUBLISHED|CLOSED
+ *
+ * The endpoint returns the recruiter's entire list in one call, so search and
+ * the status filter run client-side over that real data.
  */
 export default function MyJobs() {
   const {
@@ -33,13 +39,15 @@ export default function MyJobs() {
     error: profileError,
     refresh: refreshProfile,
   } = useRecruiterProfile()
+  const toast = useToast()
 
   const [jobs, setJobs] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [updatingId, setUpdatingId] = useState(null)
   const [statusError, setStatusError] = useState(null)
-  const [notice, setNotice] = useState(null)
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('ALL')
   // Closing a posting stops candidates seeing it, so it is confirmed first.
   const [pendingClose, setPendingClose] = useState(null)
 
@@ -68,12 +76,11 @@ export default function MyJobs() {
     }
 
     setStatusError(null)
-    setNotice(null)
     setUpdatingId(job.id)
     try {
       const updated = await updateJobStatus(job.id, status)
       setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, ...updated } : j)))
-      setNotice(`“${job.title}” is now ${status.toLowerCase()}.`)
+      toast.success(`“${job.title}” is now ${status.toLowerCase()}`)
     } catch (e) {
       setStatusError(e)
     } finally {
@@ -86,12 +93,11 @@ export default function MyJobs() {
     if (!job) return
     setPendingClose(null)
     setStatusError(null)
-    setNotice(null)
     setUpdatingId(job.id)
     try {
       const updated = await updateJobStatus(job.id, 'CLOSED')
       setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, ...updated } : j)))
-      setNotice(`“${job.title}” is now closed.`)
+      toast.success(`“${job.title}” is now closed`)
     } catch (e) {
       setStatusError(e)
     } finally {
@@ -99,19 +105,32 @@ export default function MyJobs() {
     }
   }
 
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return jobs.filter((job) => {
+      const matchesQuery =
+        !q ||
+        job.title?.toLowerCase().includes(q) ||
+        job.location?.toLowerCase().includes(q) ||
+        job.requiredSkills?.toLowerCase().includes(q)
+      const matchesStatus = statusFilter === 'ALL' || job.status === statusFilter
+      return matchesQuery && matchesStatus
+    })
+  }, [jobs, query, statusFilter])
+
   /* --------------------------- Profile loading ---------------------------- */
   if (profileLoading) {
     return (
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="container-page py-8">
         <PageHeader title="My Jobs" />
-        <RowSkeleton rows={4} />
+        <RowSkeleton count={4} />
       </div>
     )
   }
 
   if (profileError) {
     return (
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="container-page py-8">
         <PageHeader title="My Jobs" />
         <ErrorMessage error={profileError} onRetry={refreshProfile} />
       </div>
@@ -121,7 +140,7 @@ export default function MyJobs() {
   /* --------------------------- Missing recruiterId -------------------------- */
   if (!profileExists || !recruiterId) {
     return (
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="container-page py-8">
         <PageHeader title="My Jobs" />
         <EmptyState
           icon={Briefcase}
@@ -137,8 +156,10 @@ export default function MyJobs() {
     )
   }
 
+  const hasToolbar = jobs.length > 0
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="container-page py-8">
       <PageHeader
         title="My Jobs"
         description="Manage your job postings and change their visibility."
@@ -154,13 +175,6 @@ export default function MyJobs() {
       {statusError && (
         <div className="mb-5">
           <ErrorMessage error={statusError} onRetry={() => setStatusError(null)} />
-        </div>
-      )}
-
-      {notice && (
-        <div className="mb-5 flex items-center gap-2.5 rounded-lg border
-          border-green-200 bg-green-50 px-4 py-3">
-          <span className="text-sm text-green-800">{notice}</span>
         </div>
       )}
 
@@ -183,17 +197,87 @@ export default function MyJobs() {
         />
       )}
 
-      {!loading && !error && jobs.length > 0 && (
+      {/* ------------------------------ Toolbar ------------------------------ */}
+      {!loading && !error && hasToolbar && (
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <label htmlFor="job-search" className="sr-only">
+              Search your jobs
+            </label>
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4
+                -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              id="job-search"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by title, skill or location…"
+              className="h-11 w-full rounded-lg border border-slate-300 bg-white
+                pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400
+                transition-colors hover:border-slate-400 focus:border-brand-500
+                focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="job-status-filter" className="sr-only">
+              Filter by status
+            </label>
+            <select
+              id="job-status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-11 w-full rounded-lg border border-slate-300 bg-white
+                px-3.5 text-sm text-slate-900 transition-colors hover:border-slate-400
+                focus:border-brand-500 focus:outline-none focus:ring-2
+                focus:ring-brand-500/30 sm:w-48"
+            >
+              <option value="ALL">All statuses</option>
+              {JOB_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s.charAt(0) + s.slice(1).toLowerCase()}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* -------------------------------- List -------------------------------- */}
+      {!loading && !error && hasToolbar && visible.length === 0 && (
+        <EmptyState
+          icon={Search}
+          title="No jobs match your filters"
+          description="Try a different search term or switch the status filter."
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setQuery('')
+                setStatusFilter('ALL')
+              }}
+            >
+              Clear filters
+            </Button>
+          }
+        />
+      )}
+
+      {!loading && !error && visible.length > 0 && (
         <div className="space-y-4">
-          {jobs.map((job) => {
+          {visible.map((job) => {
             const skills = splitSkills(job.requiredSkills).slice(0, 4)
             const posted = postedLabel(job.createdAt)
+            const salary = formatSalary(job.salaryRange)
 
             return (
               <article
                 key={job.id}
-                className="rounded-xl border border-line bg-surface p-5 shadow-sm
-                  transition-colors hover:border-slate-300"
+                className="rounded-xl border border-line bg-surface p-5 shadow-card
+                  transition-colors duration-150 hover:border-slate-300"
               >
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start
                   lg:justify-between">
@@ -214,10 +298,10 @@ export default function MyJobs() {
                           {job.location}
                         </span>
                       )}
-                      {job.salaryRange && (
+                      {salary && (
                         <span className="inline-flex items-center gap-1.5">
                           <IndianRupee className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                          {job.salaryRange}
+                          {salary}
                         </span>
                       )}
                       {posted && (
@@ -245,11 +329,18 @@ export default function MyJobs() {
 
                   {/* Actions */}
                   <div className="flex shrink-0 flex-col gap-2.5 lg:w-64">
-                    <Link to={`/jobs/${job.id}`}>
-                      <Button variant="secondary" size="sm" className="w-full">
-                        <Eye className="h-4 w-4" aria-hidden="true" /> View
-                      </Button>
-                    </Link>
+                    <div className="flex gap-2.5">
+                      <Link to={`/jobs/${job.id}`} className="flex-1">
+                        <Button variant="secondary" size="sm" className="w-full">
+                          <Eye className="h-4 w-4" aria-hidden="true" /> View
+                        </Button>
+                      </Link>
+                      <Link to="/recruiter/applications" className="flex-1">
+                        <Button variant="secondary" size="sm" className="w-full">
+                          <Users className="h-4 w-4" aria-hidden="true" /> Applications
+                        </Button>
+                      </Link>
+                    </div>
 
                     <div>
                       <label
@@ -275,7 +366,9 @@ export default function MyJobs() {
                         ))}
                       </select>
                       {updatingId === job.id && (
-                        <p className="mt-1 text-xs text-slate-400">Updating…</p>
+                        <p className="mt-1 text-xs text-slate-400" role="status">
+                          Updating…
+                        </p>
                       )}
                     </div>
                   </div>
@@ -290,25 +383,23 @@ export default function MyJobs() {
       <Modal
         open={Boolean(pendingClose)}
         title="Close this job posting?"
+        description="This will stop candidates from applying to this position."
         onClose={() => setPendingClose(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setPendingClose(null)}>
               Cancel
             </Button>
-            <Button onClick={confirmClose} loading={updatingId === pendingClose?.id}>
-              Close posting
+            <Button variant="danger" onClick={confirmClose} loading={updatingId === pendingClose?.id}>
+              Close Job
             </Button>
           </>
         }
       >
         <p>
           “{pendingClose?.title}” will be hidden from the public job list.
-          Candidates will no longer be able to apply, though existing
-          applications are kept.
-        </p>
-        <p className="mt-3 text-slate-500">
-          You can set it back to Published at any time from this page.
+          Existing applications are kept, and you can publish it again at any
+          time from this page.
         </p>
       </Modal>
     </div>

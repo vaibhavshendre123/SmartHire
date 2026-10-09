@@ -130,14 +130,13 @@ api.interceptors.response.use(
     const friendly = toFriendly(error)
     error.friendlyMessage = friendly
 
-    // An expired/invalid token means the session is over — clear it so the
-    // route guard can send the user to /login instead of looping silently.
+    // An expired/invalid token means the session is over — clear it and notify
+    // the app so AuthContext can drop the user state and the router can show a
+    // friendly "session expired" screen instead of a raw API error.
     if (error.response?.status === 401 && tokenStore.get()) {
       tokenStore.clear()
       userStore.clear()
-      if (window.location.pathname !== '/login') {
-        window.location.assign('/login')
-      }
+      window.dispatchEvent(new Event('smarthire:session-expired'))
     }
 
     return Promise.reject(error)
