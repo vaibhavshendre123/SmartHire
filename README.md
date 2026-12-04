@@ -1,8 +1,9 @@
 # SmartHire
 
-A recruitment platform: recruiters post roles and manage a candidate pipeline, candidates
-browse and apply with a match score. Built as a **Spring Boot REST API** and a **React SPA**,
-each independently runnable.
+The platform aims to simplify the recruitment process by bringing job seekers and employers
+together in one centralized system. Recruiters post roles and manage a candidate pipeline,
+candidates browse and apply with a match score. Built as a **Spring Boot REST API** and a
+**React SPA**, each independently runnable.
 
 **Candidates** register, walk through a four-step setup (details, education, work history,
 resume — every step skippable, finishable later), search and apply with an explainable
