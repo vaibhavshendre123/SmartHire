@@ -129,8 +129,7 @@ src/
 │       ErrorMessage
 │
 ├── pages/
-│   ├── Landing.jsx          # hero + product mock, trust bar, skill browse,
-│   │                        # why, steps toggle, latest jobs, recruiter band, CTA
+│   ├── Landing.jsx          # hero, search, why-smarthire, 3 steps, jobs, CTA
 │   ├── Login.jsx
 │   ├── Register.jsx         # candidate / recruiter role picker
 │   ├── FindJobs.jsx         # search + filters + pagination + all states
@@ -174,12 +173,7 @@ Restrained and professional — one accent colour on a neutral slate base.
 - **Accent:** indigo `brand-600 #4f46e5`, used only for primary actions and links
 - **Surfaces:** white cards on `slate-50` canvas, `slate-200` borders
 - **Status colours:** mapped 1:1 to the backend enums in `index.css`
-- **Gradients:** a limited accent only — landing hero, dark recruiter band,
-  closing CTA and the thin strips that top feature cards
-- **Auth pages** (`/login`, `/register`) sit on a tinted canvas via
-  `.auth-canvas`, applied by `Layout` for those two routes only
-- No glassmorphism, no oversized type; eyebrow labels (`BROWSE`, `HOW IT WORKS`)
-  carry the hierarchy between sections
+- No gradients, no glassmorphism, no oversized type
 
 Fully responsive: desktop → laptop → tablet → mobile, with an intentionally
 designed mobile menu and card layouts (tables convert to cards on small screens).

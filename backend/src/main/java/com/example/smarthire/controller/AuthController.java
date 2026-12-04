@@ -1,12 +1,14 @@
 package com.example.smarthire.controller;
 
 import com.example.smarthire.dto.request.LoginRequest;
+import com.example.smarthire.dto.request.RefreshRequest;
 import com.example.smarthire.dto.request.RegisterRequest;
 import com.example.smarthire.dto.response.AuthResponse;
 import com.example.smarthire.entity.User;
 import com.example.smarthire.enums.Role;
 import com.example.smarthire.exception.ConflictException;
 import com.example.smarthire.repository.UserRepository;
+import com.example.smarthire.service.RefreshTokenService;
 import com.example.smarthire.util.CurrentUser;
 import com.example.smarthire.util.Emails;
 import com.example.smarthire.util.JwtUtil;
@@ -17,7 +19,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -34,15 +35,18 @@ public class AuthController {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
+    private final RefreshTokenService refreshTokenService;
 
     public AuthController(AuthenticationManager authenticationManager,
                           UserRepository userRepository,
                           PasswordEncoder passwordEncoder,
-                          JwtUtil jwtUtil) {
+                          JwtUtil jwtUtil,
+                          RefreshTokenService refreshTokenService) {
         this.authenticationManager = authenticationManager;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
+        this.refreshTokenService = refreshTokenService;
     }
 
     /**
@@ -101,13 +105,19 @@ public class AuthController {
     }
 
     /**
-     * Issues an access token.
+     * Issues an access token and the refresh token that extends it.
      *
      * <p>The email is normalised the same way registration does, otherwise an
      * account created as {@code Ada@Example.com} could never sign in as
      * {@code ada@example.com}. Failures are reported as a single generic
      * message so the response cannot be used to discover which addresses are
      * registered.</p>
+     *
+     * <h2>Why two tokens now</h2>
+     * <p>The access token is deliberately short-lived, so it cannot be
+     * revoked; the refresh token is stored server-side and can. See
+     * {@link RefreshTokenService}. Both are minted here, after the password
+     * check has already passed — never before.</p>
      */
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest loginRequest) {
@@ -127,14 +137,70 @@ public class AuthController {
             throw new UsernameNotFoundException("Authenticated principal was not a UserDetails");
         }
 
-        String token = jwtUtil.generateToken(userDetails.getUsername());
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new UsernameNotFoundException(
+                        "Authenticated principal has no account row"));
 
-        AuthResponse authResponse = new AuthResponse(token, userDetails.getUsername());
-        authResponse.setRole(userDetails.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority)
-                .findFirst()
+        RefreshTokenService.IssuedTokens issued = refreshTokenService.issue(user);
+
+        AuthResponse authResponse = new AuthResponse();
+        authResponse.setToken(issued.token());
+        authResponse.setRefreshToken(issued.refreshToken());
+        authResponse.setExpiresInMs(issued.expiresInMs());
+        authResponse.setEmail(userDetails.getUsername());
+        authResponse.setRole(user.getRole() != null ? user.getRole().name() : null);
+        return ResponseEntity.ok(authResponse);
+    }
+
+    /**
+     * Exchanges a refresh token for a new access + refresh pair.
+     *
+     * <p>Rotation means each refresh token works once. The replacement is
+     * issued only after the presented one has been consumed, so a stolen
+     * token yields at most one pair, and presenting an already-used token
+     * tears the whole session down rather than quietly issuing another.</p>
+     *
+     * <p>Not rate-limited alongside login: this is not a credential-guessing
+     * surface. A refresh token is 256 bits of randomness, so an attacker
+     * guessing is not a scenario, and the replay detection already handles
+     * the case that matters.</p>
+     */
+    @PostMapping("/refresh")
+    public ResponseEntity<AuthResponse> refresh(@Valid @RequestBody RefreshRequest refreshRequest) {
+        RefreshTokenService.IssuedTokens issued =
+                refreshTokenService.rotate(refreshRequest.getRefreshToken());
+
+        String email = jwtUtil.extractEmail(issued.token());
+
+        AuthResponse authResponse = new AuthResponse();
+        authResponse.setToken(issued.token());
+        authResponse.setRefreshToken(issued.refreshToken());
+        authResponse.setExpiresInMs(issued.expiresInMs());
+        authResponse.setEmail(email);
+        authResponse.setRole(userRepository.findByEmail(email)
+                .map(user -> user.getRole() != null ? user.getRole().name() : null)
                 .orElse(null));
         return ResponseEntity.ok(authResponse);
+    }
+
+    /**
+     * Ends the caller's session — every device, not just this one.
+     *
+     * <p>Signed in with a valid access token only; the refresh token is not
+     * required, because a caller who can present an access token has already
+     * proved who they are, and a logout that demanded the refresh token would
+     * fail in exactly the case it is most needed: the client has already
+     * discarded it.</p>
+     *
+     * <p>Deliberately returns 204 with no body. A logout that tells the
+     * caller how many sessions it ended would confirm an account exists to an
+     * attacker who has stolen a token — so the count is logged, never
+     * returned.</p>
+     */
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout() {
+        userRepository.findByEmail(CurrentUser.email()).ifPresent(refreshTokenService::revokeAllFor);
+        return ResponseEntity.noContent().build();
     }
 
     /**

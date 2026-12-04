@@ -16,7 +16,26 @@
 	<properties>
 		<java.version>17</java.version>
 		<springdoc.version>2.5.0</springdoc.version>
+		<testcontainers.version>1.19.7</testcontainers.version>
 	</properties>
+
+	<!--
+		Testcontainers is versioned through its own BOM rather than pinned
+		dependency-by-dependency: the mysql, junit-jupiter and core artifacts
+		release together and must agree on the wire protocol they speak to the
+		docker-java client. Pinning them separately is how they drift.
+	-->
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>org.testcontainers</groupId>
+				<artifactId>testcontainers-bom</artifactId>
+				<version>${testcontainers.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 	<dependencies>
 		<!-- Core -->
 		<dependency>
@@ -88,6 +107,32 @@
 			<optional>true</optional>
 		</dependency>
 
+		<!--
+			Caching. Caffeine rather than the JDK's ConcurrentMap because the
+			JDK map has no eviction at all: a cache built on it grows until the
+			process dies, which is exactly the failure mode that makes people
+			turn caching off "because it leaked".
+		-->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-cache</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
+
+		<!--
+			SMTP transport for the transactional outbox (see
+			V4__email_outbox.sql). The outbox is what keeps a slow or down mail
+			server from rolling back business transactions; this is only the
+			delivery half.
+		-->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-mail</artifactId>
+		</dependency>
+
 		<dependency>
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
@@ -98,6 +143,38 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+
+		<!--
+			Testcontainers: a throwaway MySQL per test run.
+
+			This is what makes the full-context test runnable on a fresh clone.
+			The suite used to be guarded by @EnabledIf(...) checking for a
+			gitignored application-local.properties, so on any machine without
+			local credentials it reported "Skipped" and proved nothing — a test
+			that cannot fail is not a test. With a container the database is
+			part of the test, needs no local configuration, and matches what CI
+			and production actually run against.
+
+			@SpringBootApplication + @ServiceConnection (from
+			spring-boot-testcontainers below) hands the container's dynamically
+			allocated port and credentials to Spring's datasource with no
+			hard-coded jdbc url anywhere.
+		-->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-testcontainers</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>mysql</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

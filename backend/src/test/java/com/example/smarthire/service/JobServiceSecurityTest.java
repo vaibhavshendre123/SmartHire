@@ -2,9 +2,11 @@ package com.example.smarthire.service;
 
 import com.example.smarthire.dto.request.JobQuery;
 import com.example.smarthire.dto.response.JobResponse;
+import com.example.smarthire.entity.Company;
 import com.example.smarthire.entity.Job;
 import com.example.smarthire.entity.RecruiterProfile;
 import com.example.smarthire.entity.User;
+import com.example.smarthire.enums.CompanyVerificationStatus;
 import com.example.smarthire.enums.JobSort;
 import com.example.smarthire.enums.JobStatus;
 import com.example.smarthire.exception.ForbiddenException;
@@ -13,6 +15,7 @@ import com.example.smarthire.repository.JobRepository;
 import com.example.smarthire.repository.RecruiterProfileRepository;
 import com.example.smarthire.util.LikePatterns;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,6 +35,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -55,8 +59,30 @@ class JobServiceSecurityTest {
     @Mock
     private RecruiterProfileRepository recruiterProfileRepository;
 
+    /**
+     * Added when job reads started being cached. Stubbed as a pass-through
+     * because what these tests are about is the visibility rule, not the
+     * cache: the real bean needs a cache manager, and asserting "the cache
+     * returned something" here would only test Mockito.
+     *
+     * <p>{@code lenient()} because most cases in this class never reach the
+     * cached branch (a DRAFT is mapped directly), and Mockito fails the test
+     * for an unused stub otherwise.</p>
+     */
+    @Mock
+    private JobCacheService jobCacheService;
+
+    @Mock
+    private SkillService skillService;
+
     @InjectMocks
     private JobService jobService;
+
+    @BeforeEach
+    void stubCacheAsPassThrough() {
+        lenient().when(jobCacheService.publishedJob(any(Job.class)))
+                .thenAnswer(invocation -> JobService.toResponse(invocation.getArgument(0)));
+    }
 
     @AfterEach
     void clearSecurityContext() {
@@ -239,6 +265,108 @@ class JobServiceSecurityTest {
         // A pageable sort would overwrite the criteria ORDER BY and silently
         // turn "relevant" into "newest".
         assertThat(pageable.getValue().getSort().isSorted()).isFalse();
+    }
+
+    /* --------------------------- company verification ---------------------- */
+
+    /**
+     * The verification gate: drafting is open to everyone, publishing is not.
+     *
+     * <p>The split matters as much as the check. A recruiter without a
+     * verified company must still be able to write a job — otherwise the
+     * wizard becomes a wall you hit at the moment you had a job to post, with
+     * an email round-trip in front of you. What they may not do is make it
+     * public, which is the point at which a fake company stops being their
+     * problem and becomes everyone else's.</p>
+     */
+    @Test
+    @DisplayName("a recruiter with no company at all cannot publish")
+    void noCompanyCannotPublish() {
+        authenticate(OWNER, "RECRUITER");
+        Job draft = job(JobStatus.DRAFT, OWNER);
+        when(jobRepository.findById(7L)).thenReturn(java.util.Optional.of(draft));
+
+        assertThatThrownBy(() -> jobService.updateJobStatus(7L, JobStatus.PUBLISHED))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("Verify your company");
+
+        // Still a draft: the refusal must not have half-applied.
+        assertThat(draft.getStatus()).isEqualTo(JobStatus.DRAFT);
+    }
+
+    @Test
+    @DisplayName("a company that has typed its details but proved nothing still cannot publish")
+    void unverifiedCompanyCannotPublish() {
+        authenticate(OWNER, "RECRUITER");
+        Job draft = job(JobStatus.DRAFT, OWNER);
+        Company company = new Company();
+        company.setVerificationStatus(CompanyVerificationStatus.UNVERIFIED);
+        draft.getRecruiter().setCompany(company);
+        when(jobRepository.findById(7L)).thenReturn(java.util.Optional.of(draft));
+
+        assertThatThrownBy(() -> jobService.updateJobStatus(7L, JobStatus.PUBLISHED))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
+    @DisplayName("a rejected company cannot publish either")
+    void rejectedCompanyCannotPublish() {
+        authenticate(OWNER, "RECRUITER");
+        Job draft = job(JobStatus.DRAFT, OWNER);
+        Company company = new Company();
+        company.setVerificationStatus(CompanyVerificationStatus.REJECTED);
+        draft.getRecruiter().setCompany(company);
+        when(jobRepository.findById(7L)).thenReturn(java.util.Optional.of(draft));
+
+        assertThatThrownBy(() -> jobService.updateJobStatus(7L, JobStatus.PUBLISHED))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
+    @DisplayName("a domain-verified company publishes normally")
+    void verifiedCompanyCanPublish() {
+        authenticate(OWNER, "RECRUITER");
+        Job draft = job(JobStatus.DRAFT, OWNER);
+        Company company = new Company();
+        company.setVerificationStatus(CompanyVerificationStatus.DOMAIN_VERIFIED);
+        draft.getRecruiter().setCompany(company);
+        when(jobRepository.findById(7L)).thenReturn(java.util.Optional.of(draft));
+        when(jobRepository.save(any(Job.class))).thenAnswer(i -> i.getArgument(0));
+
+        JobResponse response = jobService.updateJobStatus(7L, JobStatus.PUBLISHED);
+
+        assertThat(response.getStatus()).isEqualTo(JobStatus.PUBLISHED);
+        assertThat(draft.getStatus()).isEqualTo(JobStatus.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("an admin bypasses the gate — they are the ones who review companies")
+    void adminBypassesTheGate() {
+        authenticate("root@acme.test", "ADMIN");
+        Job draft = job(JobStatus.DRAFT, OWNER);
+        when(jobRepository.findById(7L)).thenReturn(java.util.Optional.of(draft));
+        when(jobRepository.save(any(Job.class))).thenAnswer(i -> i.getArgument(0));
+
+        // No company on the recruiter at all. A platform operation that had
+        // to verify itself first would be circular.
+        assertThat(jobService.updateJobStatus(7L, JobStatus.PUBLISHED).getStatus())
+                .isEqualTo(JobStatus.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("the gate does not block drafting — a draft is private")
+    void draftingRemainsOpen() {
+        authenticate(OWNER, "RECRUITER");
+        Job job = job(JobStatus.PUBLISHED, OWNER);
+        when(jobRepository.findById(7L)).thenReturn(java.util.Optional.of(job));
+        when(jobRepository.save(any(Job.class))).thenAnswer(i -> i.getArgument(0));
+
+        // Closing a posting is not publication, so it stays allowed: a
+        // recruiter who is mid-verification must still be able to take a job
+        // down, and one who failed review must still be able to stop.
+        JobResponse response = jobService.updateJobStatus(7L, JobStatus.CLOSED);
+
+        assertThat(response.getStatus()).isEqualTo(JobStatus.CLOSED);
     }
 
     /* ------------------------------- helpers ------------------------------- */

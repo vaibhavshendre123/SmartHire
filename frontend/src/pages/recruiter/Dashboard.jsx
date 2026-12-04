@@ -16,7 +16,7 @@ import ErrorMessage from '../../components/ui/ErrorMessage'
 import EmptyState from '../../components/ui/EmptyState'
 import { JobCardSkeleton } from '../../components/ui/LoadingSkeleton'
 import { getJobsByRecruiter } from '../../api/jobApi'
-import { getApplicationsForJob } from '../../api/applicationApi'
+import { getMyRecruiterApplications } from '../../api/applicationApi'
 import { useRecruiterProfile } from '../../hooks/useRecruiterProfile'
 import { useAuth } from '../../context/AuthContext'
 import { greeting, nameFromEmail, timeAgo } from '../../utils/format'
@@ -42,7 +42,6 @@ export default function RecruiterDashboard() {
   const [jobs, setJobs] = useState([])
   const [applications, setApplications] = useState([]) // { jobTitle, appliedAt, status }
   const [loading, setLoading] = useState(true)
-  const [counting, setCounting] = useState(false)
   const [error, setError] = useState(null)
 
   useEffect(() => {
@@ -55,43 +54,28 @@ export default function RecruiterDashboard() {
     setLoading(true)
     setError(null)
 
+    // Two independent reads, in parallel. The applications slice is a single
+    // paginated query across every job the recruiter owns — it used to be a
+    // per-job fan-out (one request per posting) that grew with the number of
+    // jobs and could not be paginated at all.
     getJobsByRecruiter(recruiterId)
-      .then(async (list) => {
-        if (!active) return
-        const arr = Array.isArray(list) ? list : []
-        setJobs(arr)
-
-        // Sum applications across the recruiter's jobs (real backend data).
-        if (arr.length > 0) {
-          setCounting(true)
-          const results = await Promise.allSettled(
-            arr.map((j) => getApplicationsForJob(j.id)),
-          )
-          if (!active) return
-
-          const all = []
-          results.forEach((r, i) => {
-            if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-              r.value.forEach((a) =>
-                all.push({
-                  id: a.id,
-                  jobId: arr[i].id,
-                  jobTitle: a.jobTitle || arr[i].title,
-                  appliedAt: a.appliedAt,
-                  status: a.status,
-                }),
-              )
-            }
-          })
-          all.sort((a, b) => new Date(b.appliedAt) - new Date(a.appliedAt))
-          setApplications(all)
-          setCounting(false)
-        } else {
-          setApplications([])
-          setCounting(false)
-        }
-      })
+      .then((list) => active && setJobs(Array.isArray(list) ? list : []))
       .catch((e) => active && setError(e))
+
+    getMyRecruiterApplications({ page: 0, size: 10 })
+      .then((data) => {
+        if (!active) return
+        setApplications(
+          (data?.content ?? []).map((a) => ({
+            id: a.id,
+            jobId: a.jobId,
+            jobTitle: a.jobTitle,
+            appliedAt: a.appliedAt,
+            status: a.status,
+          })),
+        )
+      })
+      .catch(() => {}) // The dashboard still renders without the feed.
       .finally(() => active && setLoading(false))
 
     return () => {
@@ -199,16 +183,10 @@ export default function RecruiterDashboard() {
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard label="Total jobs" value={stats.total} icon={Briefcase} tone="brand" />
           <StatCard label="Active jobs" value={stats.active} icon={Globe} />
-          <StatCard
-            label="Applications"
-            value={counting ? '…' : stats.applications}
-            icon={FileText}
-          />
-          <StatCard
-            label="Shortlisted"
-            value={counting ? '…' : stats.shortlisted}
-            icon={Inbox}
-          />
+          {/* These come from the backend's GROUP BY aggregate, not from
+              counting the rows of this page. */}
+          <StatCard label="Applications" value={stats.applications} icon={FileText} />
+          <StatCard label="Shortlisted" value={stats.shortlisted} icon={Inbox} />
         </div>
       )}
 

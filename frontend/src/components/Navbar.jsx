@@ -48,10 +48,12 @@ export default function Navbar() {
   const guestLinks = [
     { to: '/', label: 'Home' },
     { to: '/jobs', label: 'Find Jobs' },
+    { to: '/saved', label: 'Saved' },
   ]
   const candidateLinks = [
     { to: '/candidate/dashboard', label: 'Dashboard' },
     { to: '/jobs', label: 'Find Jobs' },
+    { to: '/saved', label: 'Saved' },
     { to: '/candidate/applications', label: 'Applications' },
   ]
   const recruiterLinks = [

@@ -10,10 +10,14 @@ import com.example.smarthire.exception.NotFoundException;
 import com.example.smarthire.util.CurrentUser;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Application endpoints.
@@ -45,23 +49,64 @@ public class ApplicationController {
         return ResponseEntity.ok(response);
     }
 
+    /**
+     * The caller's own applications, paginated.
+     *
+     * <p>Previously this returned a flat list capped at 500 rows. That is
+     * fine with ten records and becomes a memory and latency problem at five
+     * hundred — and it forces the client to load everything before it can
+     * show anything. Page size is clamped so a caller cannot ask for the
+     * whole table in one request.</p>
+     */
     @GetMapping("/my")
-    public ResponseEntity<List<ApplicationResponse>> myApplications(
-            @RequestParam(required = false) String candidateEmail) {
+    public ResponseEntity<Page<ApplicationResponse>> myApplications(
+            @RequestParam(required = false) String candidateEmail,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
         String email = CurrentUser.email();
         assertMatches(candidateEmail, email, "You may only view your own applications");
 
-        return ResponseEntity.ok(applicationService.getMyApplications(email));
+        return ResponseEntity.ok(applicationService.getMyApplications(email, safePage(page, size)));
+    }
+
+    /**
+     * Applications across every job the caller owns, in one paginated list.
+     *
+     * <p>This is the endpoint the recruiter pipeline screen uses. It is
+     * preferred over the per-job route above because it can be paginated and
+     * sorted as a single set — the per-job fan-out it replaces could only ever
+     * produce "all of job 1, then all of job 2", which has no meaningful
+     * page 2.</p>
+     *
+     * <p>The recruiter scope is the authenticated caller, never a parameter.</p>
+     */
+    @GetMapping("/recruiter")
+    public ResponseEntity<Page<ApplicationResponse>> getMyRecruiterApplications(
+            @RequestParam(required = false) Long jobId,
+            @RequestParam(required = false) ApplicationStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(applicationService.getApplicationsForRecruiter(
+                CurrentUser.email(), jobId, status, safePage(page, size)));
     }
 
     /**
      * Applications for a job — role gate lives in {@code SecurityConfig};
      * the check here is data-level (only the owning recruiter's jobs).
+     *
+     * @param status optional filter applied in the database, so a filtered
+     *               view is paginated over the whole matching set rather than
+     *               over one page of the unfiltered list
      */
     @GetMapping("/job/{jobId}")
-    public ResponseEntity<List<ApplicationResponse>> getApplicationsForJob(@PathVariable Long jobId) {
+    public ResponseEntity<Page<ApplicationResponse>> getApplicationsForJob(
+            @PathVariable Long jobId,
+            @RequestParam(required = false) ApplicationStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
         assertOwnsJob(jobId);
-        return ResponseEntity.ok(applicationService.getApplicationsForJob(jobId));
+        return ResponseEntity.ok(
+                applicationService.getApplicationsForJob(jobId, status, safePage(page, size)));
     }
 
     @PatchMapping("/{id}/status")
@@ -101,5 +146,35 @@ public class ApplicationController {
     private void assertOwnsApplicationJob(Long applicationId) {
         Long jobId = applicationService.findJobIdForApplication(applicationId);
         assertOwnsJob(jobId);
+    }
+
+    /**
+     * "Have I already applied to this job?" — a single boolean, answered by
+     * an indexed existence check.
+     *
+     * <p>The job-details page used to load a whole page of the candidate's
+     * applications just to answer this, which is wasteful at ten rows and
+     * <i>wrong</i> once a candidate has more applications than one page: the
+     * Apply button would reappear for a job they had already applied to.
+     * {@code existsByJobIdAndCandidateId} hits the {@code (job_id,
+     * candidate_id)} unique index directly, so it stays correct at any size.</p>
+     */
+    @GetMapping("/my/check")
+    public ResponseEntity<Map<String, Boolean>> hasApplied(@RequestParam Long jobId) {
+        return ResponseEntity.ok(Map.of(
+                "applied", applicationService.hasApplied(CurrentUser.email(), jobId)));
+    }
+
+    /**
+     * Guards against absurd or negative page sizes while keeping the
+     * parameters optional.
+     *
+     * <p>Clamping rather than rejecting: a UI that asks for page 999 of an
+     * empty result set should get an empty page, not a 400 that a user cannot
+     * act on. The ceiling of 100 matches the jobs endpoints, so no single
+     * endpoint becomes the cheap way to pull an unbounded result set.</p>
+     */
+    private Pageable safePage(int page, int size) {
+        return PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
     }
 }

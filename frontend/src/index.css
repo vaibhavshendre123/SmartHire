@@ -4,28 +4,42 @@
   SmartHire design tokens.
 
   A restrained, professional system: neutral slate surfaces, one confident
-  indigo accent, subtle borders and quiet shadows.
-
-  Gradients are a deliberate, limited accent — the landing hero, the dark
-  recruiter band, the closing CTA and the 1.5px strips that top feature
-  cards. Everything else stays flat so those moments read as intentional.
+  indigo accent, subtle borders and quiet shadows. No gradients, no
+  glassmorphism, no decorative noise.
 
   Spacing follows Tailwind's 4px scale (4 · 8 · 12 · 16 · 20 · 24 · 32 ·
   40 · 48 · 64 · 80). Radii: 6px controls, 8px buttons/inputs, 12px cards,
   16px large containers, pill for badges.
 */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  /* legacy fallback list kept below */
+  --font-sans-fallback: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
 
-  /* Brand — used sparingly for primary actions, links and focus */
+  --font-display: var(--font-sans);
+
+  /* Brand — indigo/purple, used for primary actions, links and focus */
   --color-brand-50: #eef2ff;
   --color-brand-100: #e0e7ff;
   --color-brand-200: #c7d2fe;
+  --color-brand-300: #a5b4fc;
+  --color-brand-400: #818cf8;
   --color-brand-500: #6366f1;
   --color-brand-600: #4f46e5;
   --color-brand-700: #4338ca;
   --color-brand-800: #3730a3;
+
+  /* Ink — dark slate for strong text and dark panels */
+  --color-ink-700: #334155;
+  --color-ink-800: #1e293b;
+  --color-ink-900: #0f172a;
+
+  /* Signal — the single warm accent, reserved for highlights and "new" */
+  --color-signal-100: #fdecc8;
+  --color-signal-400: #f5b13d;
+  --color-signal-600: #b9770e;
 
   /* Surfaces */
   --color-surface: #ffffff;
@@ -66,8 +80,16 @@ body {
   background-color: var(--color-canvas);
   color: #0f172a;
   font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Headings carry the personality: one display face, tight tracking. */
+h1, h2, h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
 }
 
 /* Focus ring — accessible keyboard navigation on every interactive element */
@@ -94,18 +116,6 @@ body {
   @media (width >= 64rem) {
     padding-inline: 2rem;
   }
-}
-
-/*
-  Auth pages (sign in / create account) sit on the same soft lavender wash as
-  the landing hero instead of flat white. <Layout> applies it to <main> for
-  those two routes only, so the card never floats on a plain canvas.
-*/
-.auth-canvas {
-  background-image:
-    radial-gradient(34rem 20rem at 14% -10%, rgb(139 92 246 / 0.16), transparent 60%),
-    radial-gradient(30rem 20rem at 96% 110%, rgb(99 102 241 / 0.14), transparent 62%),
-    linear-gradient(180deg, #f5f3ff 0%, #ffffff 74%);
 }
 
 /* Subtle, fast skeleton shimmer. */
@@ -153,7 +163,25 @@ body {
   animation: toast-in 180ms ease-out;
 }
 
+/* Hero entrance + gentle floating preview cards */
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.animate-fade-up { animation: fade-up 520ms ease-out both; }
+.animate-float { animation: float 6s ease-in-out infinite; }
+.animate-float-delayed { animation: float 7s ease-in-out 1.2s infinite; }
+
 @media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-float,
+  .animate-float-delayed {
+    animation: none;
+  }
   html {
     scroll-behavior: auto;
   }

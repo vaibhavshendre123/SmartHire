@@ -15,10 +15,12 @@ const Login = lazy(() => import('./pages/Login'))
 const Register = lazy(() => import('./pages/Register'))
 const FindJobs = lazy(() => import('./pages/FindJobs'))
 const JobDetails = lazy(() => import('./pages/JobDetails'))
+const SavedJobs = lazy(() => import('./pages/SavedJobs'))
 
 const CandidateDashboard = lazy(() => import('./pages/candidate/Dashboard'))
 const MyApplications = lazy(() => import('./pages/candidate/MyApplications'))
 const CandidateProfile = lazy(() => import('./pages/candidate/Profile'))
+const CandidateOnboarding = lazy(() => import('./pages/onboarding/CandidateOnboarding'))
 
 const RecruiterDashboard = lazy(() => import('./pages/recruiter/Dashboard'))
 const MyJobs = lazy(() => import('./pages/recruiter/MyJobs'))
@@ -44,8 +46,17 @@ export default function App() {
           {/* Public job browsing */}
           <Route path="/jobs" element={<FindJobs />} />
           <Route path="/jobs/:id" element={<JobDetails />} />
+          <Route path="/saved" element={<SavedJobs />} />
 
           {/* Candidate area — recruiters are bounced out by ProtectedRoute */}
+          <Route
+            path="/onboarding"
+            element={
+              <ProtectedRoute allow={CANDIDATE}>
+                <CandidateOnboarding />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/candidate/dashboard"
             element={

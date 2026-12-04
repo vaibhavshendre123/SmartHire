@@ -8,34 +8,55 @@
 > [Phase 2 — production readiness](#phase-2--production-readiness) and
 > [Remaining gaps](#remaining-gaps).
 
-## Endpoints (24 total)
+## Endpoints (45 total)
 
 | # | Method | Path | Access | Request | Response |
 |---|--------|------|--------|---------|----------|
 | 1 | GET | `/health` | public | — | `200 {"status":"UP","database":"UP"}`; `503` when the DB is unreachable |
 | 2 | POST | `/api/v1/auth/register` | public | `{email,password,role}` role∈`CANDIDATE\|RECRUITER` | `201` JSON; `409` `"Email already registered"`; `400` `@Valid` field errors; `429` when throttled |
-| 3 | POST | `/api/v1/auth/login` | public | `{email,password}` | `200 {token,email,role}`; `401 {"message":"Invalid email or password"}`; `429` when throttled |
-| 4 | GET | `/api/v1/auth/me` | auth | — | `200 {email,role}` read from the token's principal |
-| 5 | GET | `/api/v1/profile/candidate` | auth | — | `200 CandidateProfileResponse`; `404` when none exists |
-| 6 | POST | `/api/v1/profile/candidate` | auth | `CandidateProfileRequest` | `200 CandidateProfileResponse`; `409` when one already exists |
-| 7 | PUT | `/api/v1/profile/candidate` | auth | `CandidateProfileRequest` | `200 CandidateProfileResponse` — **upsert** (create when absent, update otherwise) |
-| 8 | GET | `/api/v1/profile/recruiter` | auth | — | `200 RecruiterProfileResponse`; `404` when none exists |
-| 9 | POST | `/api/v1/profile/recruiter` | auth | `RecruiterProfileRequest` | `200 RecruiterProfileResponse`; `409` when one already exists |
-| 10 | PUT | `/api/v1/profile/recruiter` | auth | `RecruiterProfileRequest` | `200 RecruiterProfileResponse` — **upsert** |
-| 11 | GET | `/api/v1/jobs` | public | `?keyword=&skill=&location=&experience=&sort=&page=&size=` | `200 Page<JobResponse>` — **PUBLISHED only** |
-| 12 | GET | `/api/v1/jobs/search` | public | same filters as `/jobs` | `200 Page<JobResponse>` (**PUBLISHED only**), filtered **in the database** |
-| 13 | GET | `/api/v1/jobs/recommended` | CANDIDATE | `?limit=1..50` | `200 RecommendedJobResponse[]` — best matches first, applied-to postings excluded |
-| 14 | GET | `/api/v1/jobs/{id}/match` | CANDIDATE | path id | `200 MatchResult` — score, matched/missing skills, per-component scores and weights |
-| 15 | POST | `/api/v1/jobs` | RECRUITER/ADMIN | `JobRequest` body; `?recruiterId=` optional | `200 JobResponse` (starts `DRAFT`) |
-| 16 | GET | `/api/v1/jobs/recruiter/{recruiterId}` | RECRUITER/ADMIN | path id — **must be caller's own id** | `200 JobResponse[]` (raw array, not paged) |
-| 17 | GET | `/api/v1/jobs/{id}` | public | path id | `200 JobResponse`; `404` |
-| 18 | PATCH | `/api/v1/jobs/{id}/status` | RECRUITER/ADMIN, owner | `?status=DRAFT\|PUBLISHED\|PAUSED\|CLOSED` | `200 JobResponse`; `409` on an illegal transition |
-| 19 | GET | `/api/v1/dashboard/candidate` | CANDIDATE | — | `200 CandidateDashboardResponse` — counts, completion, recent applications, matches |
-| 20 | GET | `/api/v1/dashboard/recruiter` | RECRUITER/ADMIN | — | `200 RecruiterDashboardResponse` — job/pipeline counts + recent rows |
-| 21 | POST | `/api/v1/applications/apply/{jobId}` | CANDIDATE | legacy `?candidateEmail=` optional (must match token) | `200 ApplicationResponse`; `409` duplicate / job closed; `404` job/profile missing; `429` when throttled |
-| 22 | GET | `/api/v1/applications/my` | auth | legacy `?candidateEmail=` optional (must match token) | `200 ApplicationResponse[]` sorted matchScore DESC |
-| 23 | GET | `/api/v1/applications/job/{jobId}` | RECRUITER/ADMIN, owner | path id | `200 ApplicationResponse[]` sorted matchScore DESC |
-| 24 | PATCH | `/api/v1/applications/{id}/status` | RECRUITER/ADMIN, owner | `?status=APPLIED\|SHORTLISTED\|REJECTED\|OFFERED` | `200 ApplicationResponse`; `409` on an illegal transition |
+| 3 | POST | `/api/v1/auth/login` | public | `{email,password}` | `200 {token,refreshToken,expiresInMs,email,role}`; `401 {"message":"Invalid email or password"}`; `429` when throttled |
+| 4 | POST | `/api/v1/auth/refresh` | public | `{refreshToken}` | `200 {token,refreshToken,expiresInMs,email,role}` — **rotates**: the presented token is consumed. `401 code=SESSION_EXPIRED` when revoked, already used, or aged out |
+| 5 | POST | `/api/v1/auth/logout` | auth | — (bearer) | `204` no body — revokes **every** live session for the account. `401` without a valid access token |
+| 6 | GET | `/api/v1/auth/me` | auth | — | `200 {email,role}` read from the token's principal |
+| 7 | GET | `/api/v1/profile/candidate` | auth | — | `200 CandidateProfileResponse`; `404` when none exists |
+| 8 | POST | `/api/v1/profile/candidate` | auth | `CandidateProfileRequest` | `200 CandidateProfileResponse`; `409` when one already exists |
+| 9 | PUT | `/api/v1/profile/candidate` | auth | `CandidateProfileRequest` | `200 CandidateProfileResponse` — **upsert** (create when absent, update otherwise) |
+| 10 | GET | `/api/v1/profile/recruiter` | auth | — | `200 RecruiterProfileResponse`; `404` when none exists |
+| 11 | POST | `/api/v1/profile/recruiter` | auth | `RecruiterProfileRequest` | `200 RecruiterProfileResponse`; `409` when one already exists |
+| 12 | PUT | `/api/v1/profile/recruiter` | auth | `RecruiterProfileRequest` | `200 RecruiterProfileResponse` — **upsert** |
+| 13 | POST | `/api/v1/profile/candidate/resume` | CANDIDATE | `multipart/form-data` field `file` | `200 CandidateProfileResponse`; `413` over 5 MB; `400` unsupported type |
+| 14 | GET | `/api/v1/profile/candidate/resume` | CANDIDATE | — | `200` file bytes with `Content-Disposition`; `404` when none uploaded |
+| 15 | DELETE | `/api/v1/profile/candidate/resume` | CANDIDATE | — | `200 CandidateProfileResponse` — removes the file **after** the commit succeeds |
+| 16 | GET | `/api/v1/onboarding/status` | auth | — | `200 OnboardingStatusResponse` — per-step flags plus the education/experience entries. Recruiters get `required:false, completed:true` so no client ever redirects them into a wizard |
+| 17 | PUT | `/api/v1/onboarding/education` | CANDIDATE | `EducationRequest[]` | `200 EducationResponse[]` — **replaces the whole list** (max 10) |
+| 18 | PUT | `/api/v1/onboarding/experience` | CANDIDATE | `ExperienceRequest[]` | `200 ExperienceResponse[]` — **replaces the whole list** (max 20). Internships are entries with `type=INTERNSHIP` |
+| 19 | POST | `/api/v1/onboarding/complete` | CANDIDATE | — | `200 OnboardingStatusResponse` |
+| 20 | POST | `/api/v1/onboarding/skip` | CANDIDATE | — | `200 OnboardingStatusResponse` — idempotent; never un-completes |
+| 21 | GET | `/api/v1/company` | RECRUITER/ADMIN | — | `200 CompanyResponse`; `204` when none exists yet (**not** 404 — no company is a starting state, not an error) |
+| 22 | PUT | `/api/v1/company` | RECRUITER/ADMIN | `CompanyRequest` | `200 CompanyResponse` — **upsert**; `409` when another company holds the same registration number |
+| 23 | POST | `/api/v1/company/certificate` | RECRUITER/ADMIN | `multipart/form-data` field `file` | `200 CompanyResponse`; `404` when the company is not set up yet |
+| 24 | DELETE | `/api/v1/company/certificate` | RECRUITER/ADMIN | — | `200 CompanyResponse` |
+| 25 | POST | `/api/v1/company/verify/request` | RECRUITER/ADMIN | — | `200 CompanyVerificationResponse` — queues an email with a 6-digit code. `409` on cooldown (60 s), hourly ceiling, or already verified |
+| 26 | POST | `/api/v1/company/verify/confirm` | RECRUITER/ADMIN | `{code}` (6 digits) | `200 CompanyVerificationResponse` — `status=DOMAIN_VERIFIED` on success. `409` for unknown/expired/spent codes (**indistinguishable by design**) and for exhausted attempts |
+| 27 | GET | `/api/v1/admin/companies/pending` | ADMIN | — | `200 CompanyResponse[]` — companies with a document and a non-verified status |
+| 28 | POST | `/api/v1/admin/companies/{id}/approve` | ADMIN | — | `200 CompanyResponse` — `status=VERIFIED`, clears any earlier rejection |
+| 29 | POST | `/api/v1/admin/companies/{id}/reject` | ADMIN | `{reason}` (**required**) | `200 CompanyResponse` — `status=REJECTED`; `400` without a reason |
+| 30 | GET | `/api/v1/jobs` | public | `?keyword=&skill=&location=&experience=&sort=&page=&size=` | `200 Page<JobResponse>` — **PUBLISHED only** |
+| 31 | GET | `/api/v1/jobs/search` | public | same filters as `/jobs` | `200 Page<JobResponse>` (**PUBLISHED only**), filtered **in the database** |
+| 32 | GET | `/api/v1/jobs/recommended` | CANDIDATE | `?limit=1..50` | `200 RecommendedJobResponse[]` — best matches first, applied-to postings excluded |
+| 33 | GET | `/api/v1/jobs/{id}/match` | CANDIDATE | path id | `200 MatchResult` — score, matched/missing skills, per-component scores and weights |
+| 34 | POST | `/api/v1/jobs` | RECRUITER/ADMIN | `JobRequest` body; `?recruiterId=` optional | `200 JobResponse` — always starts `DRAFT` |
+| 35 | GET | `/api/v1/jobs/recruiter/{recruiterId}` | RECRUITER/ADMIN | path id — **must be caller's own id** | `200 JobResponse[]` (raw array, not paged) |
+| 36 | GET | `/api/v1/jobs/{id}` | public | path id | `200 JobResponse`; `404` |
+| 37 | PATCH | `/api/v1/jobs/{id}/status` | RECRUITER/ADMIN, owner | `?status=DRAFT\|PUBLISHED\|PAUSED\|CLOSED` | `200 JobResponse`; `409` on an illegal transition; **`403` when moving to `PUBLISHED` and the recruiter's company is not `DOMAIN_VERIFIED` or better** (admins bypass) |
+| 38 | GET | `/api/v1/dashboard/candidate` | CANDIDATE | — | `200 CandidateDashboardResponse` — counts, completion, recent applications, matches |
+| 39 | GET | `/api/v1/dashboard/recruiter` | RECRUITER/ADMIN | — | `200 RecruiterDashboardResponse` — job/pipeline counts + recent rows |
+| 40 | POST | `/api/v1/applications/apply/{jobId}` | CANDIDATE | legacy `?candidateEmail=` optional (must match token) | `200 ApplicationResponse`; `409` duplicate / job closed; `404` job/profile missing; `429` when throttled |
+| 41 | GET | `/api/v1/applications/my` | CANDIDATE | `?page=0&size=20` (+ legacy `?candidateEmail=`) | `200 Page<ApplicationResponse>` sorted matchScore DESC |
+| 42 | GET | `/api/v1/applications/my/check` | CANDIDATE | `?jobId=` | `200 {"applied":true\|false}` |
+| 43 | GET | `/api/v1/applications/job/{jobId}` | RECRUITER/ADMIN, owner | `?status=&page=0&size=20` | `200 Page<ApplicationResponse>` sorted matchScore DESC |
+| 44 | GET | `/api/v1/applications/recruiter` | RECRUITER/ADMIN | `?jobId=&status=&page=0&size=20` | `200 Page<ApplicationResponse>` — one query across all of the recruiter's jobs, replacing the client-side fan-out |
+| 45 | PATCH | `/api/v1/applications/{id}/status` | RECRUITER/ADMIN, owner | `?status=APPLIED\|SHORTLISTED\|REJECTED\|OFFERED` | `200 ApplicationResponse`; `409` on an illegal transition |
 
 ### Who the caller is
 
@@ -84,7 +105,7 @@ ApplicationResponse { id, jobId, jobTitle, status, matchScore, appliedAt,
 CandidateProfileResponse { id, fullName, skills, experienceYears, resumeLink,
                    location, preferredWorkMode, expectedSalaryMin, expectedSalaryMax }
 RecruiterProfileResponse { id, companyName, designation }
-AuthResponse     { token, email, role }
+AuthResponse     { token, refreshToken, expiresInMs, email, role }
 
 MatchResult      { score, matchedSkills[], missingSkills[],
                    skillsScore, experienceScore, locationScore, salaryScore, workModeScore,
@@ -273,7 +294,9 @@ in `application-local.properties`, which is gitignored (template: `application-l
 | `DB_PASSWORD` | **none** | DB password |
 | `DB_DDL_AUTO` | `update` | Set to `validate` in production |
 | `JWT_SECRET` | **none** | **Must** be set (`openssl rand -hex 64`). Startup fails if absent or under 32 bytes. |
-| `JWT_EXPIRATION_MS` | `36000000` (10 h) | Token lifetime. Honoured by `JwtUtil` (it used to be hardcoded). |
+| `JWT_ACCESS_EXPIRATION_MS` | `600000` (10 min) | Access-token lifetime. Short on purpose: it cannot be revoked, so its lifetime is the blast radius of a stolen token. |
+| `JWT_REFRESH_EXPIRATION_MS` | `604800000` (7 days) | Refresh-token lifetime. These *are* revocable, so this is the effective session length. |
+| `REFRESH_TOKEN_RETENTION_DAYS` | `7` | How long an expired `refresh_tokens` row is kept for audit before the startup sweep deletes it. |
 | `CORS_ALLOWED_ORIGINS` | **none** (validated `@NotEmpty`) | Comma-separated allow-list, bound to typed `CorsProperties` |
 | `SPRING_PROFILES_ACTIVE` | `local` | Selects the dev credential file |
 | `API_DOCS_ENABLED` | `true` | Set `false` in production to remove Swagger/OpenAPI from the deployment |
@@ -466,9 +489,11 @@ missing safety net, not a nicety), then the P1 product surfaces.
 30. **`GET /api/v1/auth/me` (P0).** Lets a client re-hydrate its session from the
     server instead of trusting whatever role is in `localStorage`.
 
-31. **JWT hardening (P0).** Lifetime now comes from `jwt.expiration-ms` (it was a
-    hardcoded 10 hours that ignored the configuration); the key is derived once and
-    **validated at startup** — a secret under 32 bytes fails the boot rather than
+31. **JWT hardening (P0).** Lifetime comes from configuration — first
+    `jwt.expiration-ms`, then split in Phase 3 into `jwt.access-expiration-ms`
+    (10 min) and `jwt.refresh-expiration-ms` (7 days) by the refresh-token work;
+    the key is derived once and
+    **validated at startup** - a secret under 32 bytes fails the boot rather than
     minting brute-forceable HS256 tokens; the deprecated jjwt 0.9-era string-key API
     was replaced with `parserBuilder()` + `SecretKey`. Roles are still read from the
     database per request, so disabling an account takes effect immediately.
@@ -570,8 +595,10 @@ Each of these is deferred with a reason rather than half-implemented:
   place a notification feed would attach.
 - **Resume file upload** — the UI stores a hosted URL and validates it server-side;
   accepting multipart files means virus scanning, size limits and object storage.
-- **Refresh tokens / rotating sessions** — tokens last `JWT_EXPIRATION_MS` (10 h
-  default); the split is a coordinated frontend + backend change.
+- **Refresh tokens / rotating sessions** — ~~deferred~~ **built in Phase 3**: access
+  token is now 10 minutes, refresh tokens rotate and are revocable server-side
+  (`V2__refresh_tokens.sql`). What is still *not* built is the `httpOnly` cookie
+  delivery — see remaining gap 8.
 - **Flyway/Liquibase** — ~~deliberately deferred~~ **adopted in Phase 3**; see remaining
   gap 7 for what it does and does not yet cover.
 - **Audit log, caching, WebSockets** — P2 in the brief, and P0/P1 came first.
@@ -587,15 +614,29 @@ explanation instead of inventing data.
    Name, skills, experience, location and CV link are returned, but only on rows the
    caller is party to.
 2. **No `employmentType` field** anywhere in `JobRequest`/`JobResponse` — not rendered.
-3. ~~**No aggregate stats endpoint.**~~ — **fixed in Phase 2** (`/api/v1/dashboard/*`).
-   The completed frontend still sums recruiter totals client-side (`1 + N` requests);
-   switching it to the aggregate is a separate frontend change and was deliberately not
-   made here, since the brief was to leave the finished UI alone.
+3. ~~**No aggregate stats endpoint.**~~ — **fixed in Phase 2** (`/api/v1/dashboard/*`),
+   and the frontend now reads it: both dashboards call the aggregate rather than summing
+   client-side.
 4. ~~**`GET /jobs/{id}` still returns a `DRAFT` job to anonymous callers.**~~ — **fixed in
    Phase 1.** Now 404 for everyone but the owning recruiter and admins.
-5. **No pagination on `GET /applications/my` or `/applications/job/{id}`.** Capped at 500 rows
-   and deterministically ordered; a real `Pageable` response is still owed.
-6. **No refresh tokens.** Tokens last `JWT_EXPIRATION_MS`; expiry ends the session.
+5. ~~**No pagination on `GET /applications/my` or `/applications/job/{id}`.**~~ — **fixed.**
+   `/applications/my`, `/applications/job/{id}` and `/applications/recruiter` all take
+   `?page=&size=&status=` and return a `Page` envelope. `/applications/my/check?jobId=`
+   answers "have I applied?" in one call, replacing a client-side scan of the whole list.
+6. ~~**No refresh tokens.** Tokens last `JWT_EXPIRATION_MS`; expiry ends the session.~~
+   **Built in Phase 3.** Access tokens now live `JWT_ACCESS_EXPIRATION_MS` (10 min) and
+   the long-lived half is a revocable refresh token stored server-side **as a SHA-256
+   hash** (`refresh_tokens`, `V2__refresh_tokens.sql`). `/auth/refresh` rotates: the
+   presented token is consumed, so a stolen one works at most once, and presenting an
+   already-used token revokes every session for that account rather than issuing another.
+   `/auth/logout` revokes them all; a password change should do the same (the service
+   method exists, no password-change endpoint does). Remaining honest caveats:
+   - **Rotation is single-use but the access token is not revocable.** Its 10-minute
+     window is the bound; nothing shortens a live access token early.
+   - **No proactive refresh.** The client refreshes *reactively* on the first `401`, so
+     a request in flight at the 10-minute mark retries once and succeeds — invisible to
+     the user, but it costs one extra round-trip at each boundary.
+   - **Expired rows are swept only at startup**, not on a schedule.
 7. ~~**`ddl-auto=update`** in the default profile - no Flyway/Liquibase migration history.~~
    **Adopted in Phase 3.** Flyway now owns the schema (`V1__baseline_schema.sql`), and
    `spring.jpa.hibernate.ddl-auto` defaults to **`validate`** in every profile, so a schema
@@ -610,13 +651,41 @@ explanation instead of inventing data.
      application startup, which is convenient for one instance and wrong for several — two
      instances racing to migrate is a known failure mode. Production should run
      `mvn -pl backend flyway:migrate` as a separate deploy step before the app starts.
-8. **Token in `localStorage`**, not an `httpOnly` cookie. Reasonable for a pure API + SPA, but
-   `httpOnly` + `SameSite` would be stronger if the API and frontend shared an origin.
-9. **The new product endpoints are unused by the completed frontend**: `/jobs/recommended`,
-   `/jobs/{id}/match`, `/dashboard/*`. They are implemented, documented and tested so the
-   UI can adopt them without another backend pass; until then they are additive surface.
+8. **Both tokens in `localStorage`**, not an `httpOnly` cookie. This is now the *main*
+   remaining exposure rather than a minor one: the refresh token outlives the access
+   token by days, and any script running on the origin can read it. Rotation limits the
+   damage (a stolen refresh token is consumed once, and the legitimate client's next
+   refresh then looks like a replay and tears the session down), but it does not remove
+   it — the correct fix is delivering the refresh token in an `httpOnly` + `SameSite`
+   cookie, which requires the API and frontend to share an origin and changes the CSRF
+   posture. Deliberately not half-done here.
+9. ~~**The new product endpoints are unused by the completed frontend.**~~ — **now wired:**
+   `/jobs/recommended` (candidate dashboard), `/jobs/{id}/match` (job details), and
+   `/dashboard/*` (both dashboards) are all called by the SPA.
 10. **Rate limiting is per instance and in memory.** Correct for the current single-node
     deployment; a multi-instance deployment needs a shared store (Redis) before the limits
     mean what the configuration says they mean.
 11. **Recommendations score a bounded recent window**, not the whole catalogue — see
     gap/decision note on `RECOMMENDATION_POOL` in Phase 2 item 37.
+
+### New surfaces, and what is still owed on them
+
+12. **Company verification has no admin UI.** The review API (`/admin/companies/pending`,
+    `/approve`, `/reject`) is complete and tested, but a reviewer currently needs an API
+    client. The queue is only reachable by an administrator provisioned from
+    `ADMIN_EMAIL`/`ADMIN_PASSWORD`.
+13. **`VERIFIED` is unreachable without that administrator.** The automated rung is
+    `DOMAIN_VERIFIED`, proved by an emailed code; the certificate rung is human-only. A
+    deployment with no configured administrator therefore has no way past
+    `DOMAIN_VERIFIED` — deliberately, since skipping the human is the failure mode the
+    ladder exists to prevent.
+14. **No account email verification or password reset.** The transactional outbox makes
+    both cheap to add (the company verification flow is the template), but neither exists
+    yet, so an account is only as trustworthy as the address it registered with.
+15. **Education and experience are replace-all, not per-item.** `PUT /onboarding/education`
+    and `/experience` submit the whole list and the server computes the difference. For one
+    person's own history entered once, that is the right trade; two tabs editing the same
+    profile simultaneously can clobber each other, which is accepted rather than versioned.
+16. **Verification codes are single-use and last 15 minutes, with 5 attempts.** The code is
+    stored only as a SHA-256 hash, and an expired code is refused with the same message as
+    a wrong one so the endpoint confirms nothing about codes the caller does not own.

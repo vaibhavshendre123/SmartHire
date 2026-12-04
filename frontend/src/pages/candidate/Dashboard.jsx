@@ -19,7 +19,7 @@ import ErrorMessage from '../../components/ui/ErrorMessage'
 import EmptyState from '../../components/ui/EmptyState'
 import { RowSkeleton, JobCardSkeleton } from '../../components/ui/LoadingSkeleton'
 import { getMyApplications } from '../../api/applicationApi'
-import { getJobs } from '../../api/jobApi'
+import { getJobs, getRecommendedJobs } from '../../api/jobApi'
 import { useAuth } from '../../context/AuthContext'
 import { useCandidateProfile } from '../../hooks/useCandidateProfile'
 import { formatDate, greeting, nameFromEmail } from '../../utils/format'
@@ -56,6 +56,7 @@ export default function CandidateDashboard() {
 
   const [applications, setApplications] = useState([])
   const [jobs, setJobs] = useState([])
+  const [recs, setRecs] = useState([])
   const [loadingApps, setLoadingApps] = useState(true)
   const [loadingJobs, setLoadingJobs] = useState(true)
   const [error, setError] = useState(null)
@@ -63,8 +64,11 @@ export default function CandidateDashboard() {
   useEffect(() => {
     let active = true
     setLoadingApps(true)
-    getMyApplications()
-      .then((data) => active && setApplications(Array.isArray(data) ? data : []))
+    getMyApplications({ page: 0, size: 5 })
+      // The endpoint is a Spring Page; the dashboard wants a short recent
+      // slice, so it reads the first page's `content` rather than the whole
+      // history.
+      .then((data) => active && setApplications(data?.content ?? []))
       .catch((e) => active && setError(e))
       .finally(() => active && setLoadingApps(false))
     return () => {
@@ -75,6 +79,11 @@ export default function CandidateDashboard() {
   useEffect(() => {
     let active = true
     setLoadingJobs(true)
+    // Best matches first; falls back to the latest jobs when the candidate
+    // has no profile yet (the API has nothing to score against).
+    getRecommendedJobs(3)
+      .then((list) => active && setRecs(Array.isArray(list) ? list : []))
+      .catch(() => {})
     getJobs({ page: 0, size: 4 })
       .then((data) => {
         if (!active) return
@@ -114,8 +123,8 @@ export default function CandidateDashboard() {
       {/* ------------------------------ Header ------------------------------ */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
-            {greeting()}, {firstName} 👋
+          <h1 className="text-2xl font-bold text-ink-900 sm:text-3xl">
+            {greeting()}, {firstName}
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
             Here&apos;s what&apos;s happening with your job search.
@@ -294,7 +303,9 @@ export default function CandidateDashboard() {
       {/* -------------------------- Available jobs ------------------------ */}
       <section className="mt-8">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-slate-900">Latest jobs</h2>
+          <h2 className="text-base font-semibold text-slate-900">
+            {recs.length > 0 ? 'Recommended for you' : 'Latest jobs'}
+          </h2>
           <Link
             to="/jobs"
             className="text-sm font-medium text-brand-700 transition-colors
@@ -314,7 +325,20 @@ export default function CandidateDashboard() {
           />
         )}
 
-        {!loadingJobs && jobs.length > 0 && (
+        {!loadingJobs && recs.length > 0 && (
+          <div className="space-y-4">
+            {recs.map((r) => (
+              <JobCard
+                key={r.job.id}
+                job={r.job}
+                matchScore={r.matchScore}
+                matchedSkills={r.matchedSkills}
+              />
+            ))}
+          </div>
+        )}
+
+        {!loadingJobs && recs.length === 0 && jobs.length > 0 && (
           <div className="space-y-4">
             {jobs.slice(0, 3).map((job) => (
               <JobCard key={job.id} job={job} />

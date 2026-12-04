@@ -45,6 +45,24 @@ public interface JobRepository extends JpaRepository<Job, Long>, JpaSpecificatio
             + "WHERE j.recruiter.user.email = :email GROUP BY j.status")
     List<Object[]> countByStatusForRecruiter(@Param("email") String email);
 
+    /**
+     * Jobs whose normalised skill links have not been written yet, but which
+     * do have a skill string to derive them from.
+     *
+     * <p>This is the working set for the V3 backfill. It asks for "missing
+     * links" rather than "all jobs" so that after the first successful run the
+     * result is empty: subsequent boots cost one probe instead of
+     * re-normalising every posting every time the application starts.</p>
+     *
+     * <p>{@code IS EMPTY} rather than {@code IS NULL}. A many-to-many
+     * collection is never null — it is an empty set when no rows exist — so
+     * the {@code IS NULL} form matches nothing and the backfill would quietly
+     * do no work forever.</p>
+     */
+    @Query("SELECT j FROM Job j WHERE j.skillSet IS EMPTY "
+            + "AND j.requiredSkills IS NOT NULL AND j.requiredSkills <> ''")
+    List<Job> findJobsMissingSkillLinks();
+
     /*
      * Specification-based search (searchJobs) inherits
      * JpaSpecificationExecutor#findAll. Those queries cannot carry an

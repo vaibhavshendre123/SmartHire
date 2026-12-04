@@ -1,10 +1,12 @@
 package com.example.smarthire.service;
 
+import com.example.smarthire.config.CacheConfig;
 import com.example.smarthire.dto.request.JobQuery;
 import com.example.smarthire.dto.request.JobRequest;
 import com.example.smarthire.dto.response.JobResponse;
 import com.example.smarthire.entity.Job;
 import com.example.smarthire.entity.RecruiterProfile;
+import com.example.smarthire.enums.CompanyVerificationStatus;
 import com.example.smarthire.enums.JobSort;
 import com.example.smarthire.enums.JobStatus;
 import com.example.smarthire.exception.ApiErrorCode;
@@ -16,6 +18,9 @@ import com.example.smarthire.repository.JobSpecifications;
 import com.example.smarthire.repository.RecruiterProfileRepository;
 import com.example.smarthire.util.CurrentUser;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -42,26 +47,15 @@ public class JobService {
     @Autowired
     private RecruiterProfileRepository recruiterProfileRepository;
 
+    @Autowired
+    private JobCacheService jobCacheService;
+
+    @Autowired
+    private SkillService skillService;
+
     /* ------------------------------------------------------------------ */
     /*  Reads                                                              */
     /* ------------------------------------------------------------------ */
-
-    /**
-     * Public listing.
-     *
-     * <p>Only {@code PUBLISHED} jobs are returned — previously this called
-     * {@code findAll}, which leaked unpublished DRAFT/CLOSED postings to
-     * anonymous visitors. Recruiters still see their own drafts through
-     * {@code /jobs/recruiter/{id}}.</p>
-     *
-     * <p>Runs through the same specification path as search, so both endpoints
-     * filter, sort and page identically and neither can drift.</p>
-     */
-    @Transactional(readOnly = true)
-    public Page<JobResponse> getAllJobs(String keyword, String skill, String location,
-                                        Integer experience, JobSort sort, Pageable pageable) {
-        return searchJobs(new JobQuery(keyword, skill, location, experience, sort), pageable);
-    }
 
     /**
      * Public job lookup used by {@code GET /jobs/{id}}.
@@ -76,10 +70,23 @@ public class JobService {
      * enumerate DRAFT and CLOSED postings straight after they were hidden
      * from the public list. Everyone else gets a <b>404</b> rather than a 403,
      * because a 403 would confirm the posting exists.</p>
+     *
+     * <h2>Where caching stops</h2>
+     *
+     * <p>Only the PUBLISHED branch is cached, and that decision is made
+     * <b>here, before</b> anything is put in the cache. The reason is that a
+     * cache entry is shared across callers while visibility is not: put a
+     * draft under id 7 and the next anonymous request for id 7 gets it. The
+     * owner still reads their draft — it simply goes uncached, which costs a
+     * query on a page only that recruiter visits.</p>
      */
     @Transactional(readOnly = true)
     public JobResponse getJobById(Long jobId) {
-        return toResponse(visibleJob(jobId));
+        Job job = visibleJob(jobId);
+        if (job.getStatus() != JobStatus.PUBLISHED) {
+            return toResponse(job);
+        }
+        return jobCacheService.publishedJob(job);
     }
 
     /**
@@ -132,18 +139,37 @@ public class JobService {
     }
 
     /**
-     * Filtered, sorted, paged search over published postings.
+     * Filtered, sorted, paged search over <b>published</b> postings.
      *
      * <p>Every predicate is applied by the database (see
      * {@link JobSpecifications}) and only the requested page is materialised —
      * the previous implementation loaded rows and filtered them in Java, which
-     * does not scale past a demo dataset.</p>
+     * does not scale past a demo dataset. {@link JobSpecifications#from}
+     * always adds {@code status = PUBLISHED}, which is also what makes it safe
+     * to cache: the result can never depend on who asked.</p>
+     *
+     * <h2>Caching a page</h2>
+     *
+     * <p>The whole rendered page is cached under a key built from every
+     * filter plus the page coordinates (see {@link
+     * com.example.smarthire.util.CacheKeys#search}). Including the page
+     * number is what makes this correct rather than clever: leave it out and
+     * page 2 returns page 1's rows, which is the bug that makes paginated
+     * caching a bad idea in most codebases. Keys are normalised so
+     * {@code ?keyword=} and no keyword share an entry instead of duplicating
+     * identical rows.</p>
+     *
+     * <p>The result is public, caller-independent data, so a shared entry
+     * cannot leak anything — this would not be true of a personalised feed.</p>
      */
     @Transactional(readOnly = true)
+    @Cacheable(cacheNames = CacheConfig.JOB_SEARCHES,
+            key = "T(com.example.smarthire.util.CacheKeys).search(#query, #pageable)",
+            unless = "#result == null")
     public Page<JobResponse> searchJobs(JobQuery query, Pageable pageable) {
         JobQuery safe = query == null ? JobQuery.empty() : query;
         return jobRepository.findAll(JobSpecifications.from(safe), orderingFor(safe, pageable))
-                .map(this::toResponse);
+                .map(JobService::toResponse);
     }
 
     /**
@@ -175,7 +201,7 @@ public class JobService {
         Pageable newestFirst = PageRequest.of(0, MAX_LIST_SIZE,
                 Sort.by(Sort.Direction.DESC, "createdAt"));
         return jobRepository.findByRecruiterId(recruiterId, newestFirst).stream()
-                .map(this::toResponse)
+                .map(JobService::toResponse)
                 .collect(Collectors.toList());
     }
 
@@ -183,7 +209,25 @@ public class JobService {
     /*  Writes                                                             */
     /* ------------------------------------------------------------------ */
 
+    /**
+     * Evicts on every job write.
+     *
+     * <p>{@code allEntries = true} rather than a per-id key: one mutation
+     * changes a listing page ("newest published jobs"), a search result, a
+     * recruiter's own list and the job's own detail — four caches' worth of
+     * derived state whose keys cannot be enumerated, because the affected
+     * keys are whatever queries happened to include this job. Clearing is
+     * blunt, but bluntness here is correct and the TTL bounds the cost.</p>
+     *
+     * <p>Runs <b>after</b> the method succeeds (default {@code
+     * beforeInvocation=false}), so a failed write does not throw away warm
+     * entries that are still correct.</p>
+     */
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.JOB_SEARCHES, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.PUBLISHED_JOBS, allEntries = true)
+    })
     public JobResponse createJob(JobRequest request, Long recruiterId) {
         RecruiterProfile recruiter = recruiterProfileRepository.findById(recruiterId)
                 .orElseThrow(() -> new NotFoundException("Recruiter not found with id: " + recruiterId));
@@ -199,7 +243,11 @@ public class JobService {
         job.setWorkMode(request.getWorkMode());
         job.setStatus(JobStatus.DRAFT);
 
-        return toResponse(jobRepository.save(job));
+        Job saved = jobRepository.save(job);
+        // Normalise in the same transaction as the insert, so a posting never
+        // exists with a skill string but no rows to match against.
+        skillService.syncJobSkills(saved);
+        return toResponse(saved);
     }
 
     /**
@@ -225,7 +273,12 @@ public class JobService {
         }
     }
 
+    /** Same eviction rationale as {@link #createJob}. */
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.JOB_SEARCHES, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.PUBLISHED_JOBS, allEntries = true)
+    })
     public JobResponse updateJobStatus(Long jobId, JobStatus status) {
         if (status == null) {
             throw new IllegalArgumentException("status is required");
@@ -236,8 +289,41 @@ public class JobService {
             throw new InvalidTransitionException(
                     "A job cannot move from " + current + " to " + status);
         }
+
+        // The verification gate. Drafting is open to every recruiter — a
+        // draft is private and costs nobody anything — but making a posting
+        // public is the moment a fake company becomes somebody else's problem.
+        //
+        // Admins bypass it: they are the ones who review companies, and a
+        // platform operation that cannot publish would have to verify itself
+        // first, which is circular.
+        if (status == JobStatus.PUBLISHED
+                && !CurrentUser.hasAnyRole("ADMIN")
+                && !canPublish(job.getRecruiter())) {
+            throw new ForbiddenException(
+                    "Verify your company before publishing jobs. "
+                    + "Add your company details and confirm a company email address "
+                    + "from the Company page — drafting stays available meanwhile.");
+        }
+
         job.setStatus(status);
         return toResponse(jobRepository.save(job));
+    }
+
+    /**
+     * Whether this recruiter's company may publish.
+     *
+     * <p>Fails closed in both directions: no company at all is a rejection,
+     * and so is an unknown verification status. A company row that has never
+     * been verified is exactly the case this gate exists to stop, so
+     * "unknown means allowed" would make the whole check decorative.</p>
+     */
+    private boolean canPublish(RecruiterProfile recruiter) {
+        if (recruiter == null || recruiter.getCompany() == null) {
+            return false;
+        }
+        CompanyVerificationStatus status = recruiter.getCompany().getVerificationStatus();
+        return status != null && status.canPublish();
     }
 
     /* ------------------------------------------------------------------ */
@@ -246,10 +332,15 @@ public class JobService {
 
     /**
      * Single entity → DTO mapping used by every read/write path (previously
-     * duplicated six times). Package-private so the recommendation service
-     * can reuse it rather than growing a second, drifting copy.
+     * duplicated six times).
+     *
+     * <p><b>Static because the mapping is a pure function of the entity.</b>
+     * That also makes it callable from {@link JobCacheService} without
+     * injecting this bean, which is what keeps the two out of a circular
+     * dependency: cache service needs the mapper, this service needs the
+     * cache, and neither would be able to construct itself otherwise.</p>
      */
-    JobResponse toResponse(Job job) {
+    static JobResponse toResponse(Job job) {
         JobResponse response = new JobResponse();
         response.setId(job.getId());
         response.setTitle(job.getTitle());

@@ -6,9 +6,6 @@ import RouteFallback from './RouteFallback'
 
 const APP_NAME = 'SmartHire'
 
-/** Routes rendered on the tinted auth canvas — see .auth-canvas in index.css. */
-const AUTH_ROUTES = ['/login', '/register']
-
 /**
  * Route -> document title.
  *
@@ -22,6 +19,7 @@ const TITLES = [
   ['/register', 'Create Account'],
   ['/jobs/:id', 'Job Details'],
   ['/jobs', 'Find Jobs'],
+  ['/saved', 'Saved Jobs'],
   ['/candidate/dashboard', 'Candidate Dashboard'],
   ['/candidate/applications', 'My Applications'],
   ['/candidate/profile', 'My Profile'],
@@ -73,11 +71,7 @@ export default function Layout() {
 
       <Navbar />
 
-      <main
-        id="main-content"
-        className={`flex-1 ${AUTH_ROUTES.includes(pathname) ? 'auth-canvas' : ''}`}
-        tabIndex={-1}
-      >
+      <main id="main-content" className="flex-1" tabIndex={-1}>
         {/* Suspense lives here rather than above <Routes> so the navbar and
             footer stay mounted while a route chunk downloads. */}
         <Suspense fallback={<RouteFallback />}>

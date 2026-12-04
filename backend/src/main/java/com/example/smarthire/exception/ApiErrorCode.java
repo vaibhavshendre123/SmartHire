@@ -41,5 +41,17 @@ public enum ApiErrorCode {
     /** An illegal state transition was requested (job or application). */
     INVALID_TRANSITION,
     /** The record is owned by somebody else. */
-    NOT_OWNER
+    NOT_OWNER,
+
+    /**
+     * The session is over: the refresh token was revoked, already used, or
+     * has aged out.
+     *
+     * <p>Distinct from {@link #UNAUTHORIZED} because the two need different
+     * handling. A plain 401 means "your credentials were wrong, try again";
+     * this one means "your session ended, sign in from scratch" — the client
+     * cannot recover by retrying, and must not retry the refresh, because
+     * rotation makes each refresh token single-use.</p>
+     */
+    SESSION_EXPIRED
 }

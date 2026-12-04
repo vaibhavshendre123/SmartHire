@@ -3,8 +3,10 @@ package com.example.smarthire.service;
 import com.example.smarthire.dto.response.MatchResult;
 import com.example.smarthire.entity.CandidateProfile;
 import com.example.smarthire.entity.Job;
+import com.example.smarthire.entity.Skill;
 import com.example.smarthire.enums.WorkMode;
 import com.example.smarthire.util.SalaryRange;
+import com.example.smarthire.util.SkillNormalizer;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -75,15 +77,32 @@ public class MatchingService {
 
     /* ------------------------------ components ---------------------------- */
 
-    /** Required skills the candidate has, plus the ones they are missing. */
+    /**
+     * Required skills the candidate has, plus the ones they are missing.
+     *
+     * <h2>Where the skill list comes from</h2>
+     *
+     * <p>The normalised {@code job_skills} / {@code candidate_skills} rows are
+     * preferred, because they are what the database guarantees is consistent:
+     * unique-constrained, deduplicated and indexed. When those rows are absent
+     * — a posting written before the V3 backfill, or an entity constructed in
+     * a unit test with no session — the legacy comma string is normalised on
+     * the fly.</p>
+     *
+     * <p>Both routes produce the <i>same keys</i>, because both end at
+     * {@link SkillNormalizer}, which is exactly why the fallback is safe
+     * rather than a second, subtly different comparison. The display text
+     * stays the raw input on the fallback path so the explanation the
+     * candidate sees reads "Spring Boot", the way the recruiter typed it.</p>
+     */
     private void scoreSkills(CandidateProfile candidate, Job job, MatchResult result) {
-        List<String> required = splitSkills(job.getRequiredSkills());
-        Set<String> owned = lowerSet(splitSkills(candidate.getSkills()));
+        Map<String, String> required = jobSkillMap(job);
+        Set<String> ownedKeys = candidateSkillKeys(candidate);
 
         List<String> matched = new ArrayList<>();
         List<String> missing = new ArrayList<>();
-        for (String skill : required) {
-            (owned.contains(skill.toLowerCase(Locale.ROOT)) ? matched : missing).add(skill);
+        for (Map.Entry<String, String> skill : required.entrySet()) {
+            (ownedKeys.contains(skill.getKey()) ? matched : missing).add(skill.getValue());
         }
         result.setMatchedSkills(matched);
         result.setMissingSkills(missing);
@@ -93,6 +112,44 @@ public class MatchingService {
         if (!required.isEmpty()) {
             result.setSkillsScore(percent(matched.size(), required.size()));
         }
+    }
+
+    /**
+     * The posting's required skills as {@code canonicalKey -> display label}.
+     *
+     * <p>A map rather than two parallel lists so a key can never be matched
+     * against the wrong label — the failure mode that would otherwise show a
+     * candidate "matched: SQL" when they actually matched "SAS".</p>
+     */
+    private static Map<String, String> jobSkillMap(Job job) {
+        Map<String, String> skills = new LinkedHashMap<>();
+        Set<Skill> normalised = job.getSkillSet();
+        if (normalised != null && !normalised.isEmpty()) {
+            for (Skill skill : normalised) {
+                skills.put(skill.getNormalised(), skill.getName());
+            }
+            return skills;
+        }
+        for (String part : splitSkills(job.getRequiredSkills())) {
+            String key = SkillNormalizer.canonical(part);
+            if (key != null) {
+                skills.putIfAbsent(key, part);
+            }
+        }
+        return skills;
+    }
+
+    /** The candidate's skills as canonical keys — see {@link #jobSkillMap}. */
+    private static Set<String> candidateSkillKeys(CandidateProfile candidate) {
+        Set<Skill> normalised = candidate.getSkillSet();
+        if (normalised != null && !normalised.isEmpty()) {
+            Set<String> keys = new LinkedHashSet<>();
+            for (Skill skill : normalised) {
+                keys.add(skill.getNormalised());
+            }
+            return keys;
+        }
+        return new LinkedHashSet<>(SkillNormalizer.splitAll(splitSkills(candidate.getSkills())));
     }
 
     /**
@@ -283,14 +340,6 @@ public class MatchingService {
             }
         }
         return skills;
-    }
-
-    private static Set<String> lowerSet(List<String> values) {
-        Set<String> lowered = new LinkedHashSet<>();
-        for (String value : values) {
-            lowered.add(value.toLowerCase(Locale.ROOT));
-        }
-        return lowered;
     }
 
     private static boolean compatible(String one, String other) {

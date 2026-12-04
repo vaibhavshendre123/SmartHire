@@ -2,7 +2,8 @@ import { Link } from 'react-router-dom'
 import { MapPin, IndianRupee, Briefcase, ArrowRight } from 'lucide-react'
 import StatusBadge from './ui/StatusBadge'
 import Avatar from './ui/Avatar'
-import { splitSkills, postedLabel, formatSalary } from '../utils/format'
+import SaveJobButton from './SaveJobButton'
+import { splitSkills, postedLabel, formatSalary, workModeLabel, matchTone } from '../utils/format'
 
 /**
  * Job card used on Find Jobs, dashboards and the landing page.
@@ -11,15 +12,19 @@ import { splitSkills, postedLabel, formatSalary } from '../utils/format'
  * the backend from the owning recruiter profile. `showStatus` is enabled for
  * recruiters, who also see DRAFT/CLOSED jobs.
  */
-export default function JobCard({ job, showStatus = false }) {
+export default function JobCard({ job, showStatus = false, matchScore = null, matchedSkills = [] }) {
   const skills = splitSkills(job.requiredSkills).slice(0, 5)
   const posted = postedLabel(job.createdAt)
   const salary = formatSalary(job.salaryRange)
+  const workMode = workModeLabel(job.workMode)
+  const tone = matchScore != null ? matchTone(matchScore) : null
+  const matched = new Set(matchedSkills.map((m) => String(m).toLowerCase()))
 
   return (
     <article
       className="rounded-xl border border-line bg-surface p-5 shadow-card
-        transition-colors duration-150 hover:border-slate-300 hover:shadow-raised"
+        transition-all duration-150 hover:-translate-y-0.5 hover:border-brand-300
+        hover:shadow-raised"
     >
       {/* ------------------------------ Header ------------------------------ */}
       <div className="flex items-start gap-3.5">
@@ -44,6 +49,16 @@ export default function JobCard({ job, showStatus = false }) {
             </p>
           )}
         </div>
+
+        {tone ? (
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${tone.chip}`}
+          >
+            {matchScore}% match
+          </span>
+        ) : (
+          !showStatus && <SaveJobButton jobId={job.id} className="-mr-1 -mt-1" />
+        )}
       </div>
 
       {/* ------------------------------- Meta -------------------------------- */}
@@ -67,6 +82,11 @@ export default function JobCard({ job, showStatus = false }) {
             {job.experienceRequired}+ years
           </span>
         )}
+        {workMode && (
+          <span className="rounded-full bg-ink-900/5 px-2 py-0.5 text-xs font-medium text-ink-800">
+            {workMode}
+          </span>
+        )}
       </div>
 
       {/* ------------------------------ Skills ------------------------------- */}
@@ -75,8 +95,11 @@ export default function JobCard({ job, showStatus = false }) {
           {skills.map((s) => (
             <li
               key={s}
-              className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium
-                text-slate-600"
+              className={`rounded-md px-2 py-1 text-xs font-medium ${
+                matched.has(s.toLowerCase())
+                  ? 'bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-200'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
             >
               {s}
             </li>

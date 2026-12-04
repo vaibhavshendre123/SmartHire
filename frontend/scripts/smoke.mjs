@@ -14,6 +14,7 @@ import puppeteer from 'puppeteer-core'
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ensureCompanyVerified } from './verify-company.mjs'
 
 // Overridable via env so the same script runs on a developer machine (Edge on
 // Windows) and in CI (Chrome on Linux). Defaults keep local behaviour identical.
@@ -245,12 +246,38 @@ if (backendUp) {
     }
     check('recruiter has a job of their own', !!smokeJobId, 'no job to manage')
 
-    // Only PUBLISHED jobs can be applied to (DRAFT answers 404).
+    /*
+     * Only PUBLISHED jobs can be applied to (DRAFT answers 404) — and
+     * publishing is gated on the recruiter's company being verified, so the
+     * company has to be proved first, using a code read back out of MailHog.
+     *
+     * Where no mail catcher is reachable, nothing can be verified: the job
+     * stays a draft, the script asserts that publishing is refused (the gate
+     * working), and the apply step falls back to an already-public job so the
+     * rest of the suite still runs.
+     */
     if (smokeJobId) {
-      await api(`/api/v1/jobs/${smokeJobId}/status?status=PUBLISHED`, {
-        method: 'PATCH',
-        token: recruiterToken,
-      })
+      const { verified, reason } = await ensureCompanyVerified(api, recruiterToken)
+      const attempt = () =>
+        api(`/api/v1/jobs/${smokeJobId}/status?status=PUBLISHED`, {
+          method: 'PATCH',
+          token: recruiterToken,
+        })
+
+      if (verified) {
+        const pub = await attempt()
+        check('recruiter publishes once the company is verified', pub.ok,
+          `status ${pub.status} (${reason})`)
+      } else {
+        const refused = await attempt()
+        check('publishing is refused while the company is unverified',
+          refused.status === 403, `expected 403, got ${refused.status}`)
+        check('company verification unavailable in this environment', true,
+          `skipped publish path: ${reason}`)
+        // Fall back to an already-public job for the apply steps.
+        smokeJobId = null
+        smokeJobTitle = null
+      }
     }
   }
 

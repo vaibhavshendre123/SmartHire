@@ -8,30 +8,49 @@ import ErrorMessage from '../../components/ui/ErrorMessage'
 import EmptyState from '../../components/ui/EmptyState'
 import Button from '../../components/ui/Button'
 import { RowSkeleton } from '../../components/ui/LoadingSkeleton'
+import Pagination from '../../components/ui/Pagination'
 import { getMyApplications } from '../../api/applicationApi'
 import { formatDate } from '../../utils/format'
+
+const PAGE_SIZE = 10
 
 /**
  * GET /api/v1/applications/my
  *
  * ApplicationResponse = { id, jobId, jobTitle, status, matchScore, appliedAt }
  * `jobId` lets each row link straight to the posting.
+ *
+ * The endpoint is paginated: it returns a Spring `Page`, so the rows arrive
+ * as `data.content` and the paging metadata (`totalPages`) drives the control
+ * at the bottom. This used to be a flat array capped at 500 rows, which meant
+ * a candidate with a long history paid for every row on every visit.
  */
 export default function MyApplications() {
   const [apps, setApps] = useState([])
+  const [totalElements, setTotalElements] = useState(0)
+  const [totalPages, setTotalPages] = useState(0)
+  const [page, setPage] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
   function load() {
     setLoading(true)
     setError(null)
-    getMyApplications()
-      .then((data) => setApps(Array.isArray(data) ? data : []))
+    getMyApplications({ page, size: PAGE_SIZE })
+      .then((data) => {
+        // `content` is the Spring Page field; the guard keeps an unexpected
+        // shape from blanking the screen with a TypeError.
+        setApps(Array.isArray(data?.content) ? data.content : [])
+        setTotalElements(data?.totalElements ?? 0)
+        setTotalPages(data?.totalPages ?? 0)
+      })
       .catch((e) => setError(e))
       .finally(() => setLoading(false))
   }
 
-  useEffect(load, [])
+  // Re-fetch on page change. `load` reads `page` from state, so it must be a
+  // dependency of the effect rather than called once on mount.
+  useEffect(load, [page])
 
   return (
     <div className="container-page py-8">
@@ -44,7 +63,7 @@ export default function MyApplications() {
 
       {error && <ErrorMessage error={error} onRetry={load} />}
 
-      {!loading && !error && apps.length === 0 && (
+      {!loading && !error && totalElements === 0 && (
         <EmptyState
           icon={FileText}
           title="You haven't applied to any jobs yet"
@@ -119,6 +138,18 @@ export default function MyApplications() {
             Recruiters update your status: Applied → Shortlisted → Offer, or Not
             selected.
           </p>
+
+          <p className="mt-2 text-xs text-slate-400">
+            Showing {apps.length} of {totalElements} application
+            {totalElements === 1 ? '' : 's'}.
+          </p>
+
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            onChange={setPage}
+            label="applications"
+          />
         </>
       )}
     </div>

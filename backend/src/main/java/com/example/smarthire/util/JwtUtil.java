@@ -23,7 +23,7 @@ import java.util.function.Function;
  *       during boot if it is missing or shorter than 32 bytes — HS256 with a
  *       short key is brute-forceable, and failing at startup is far better
  *       than minting weak tokens for a week.</li>
- *   <li><b>Lifetime comes from configuration</b> ({@code jwt.expiration-ms})
+ *   <li><b>Lifetime comes from configuration</b> ({@code jwt.access-expiration-ms})
  *       instead of a hardcoded 10 hours, so environments can shorten it
  *       without a rebuild.</li>
  *   <li><b>Non-deprecated jjwt 0.11 API</b>: {@code parserBuilder()} +
@@ -43,7 +43,7 @@ public class JwtUtil {
     @Value("${jwt.secret}")
     private String secret;
 
-    @Value("${jwt.expiration-ms}")
+    @Value("${jwt.access-expiration-ms}")
     private long expirationMs;
 
     private SecretKey key;
@@ -83,18 +83,51 @@ public class JwtUtil {
     }
 
     /**
-     * @throws JwtException for a malformed token, a bad signature or an
-     *                       expired one — callers treat every case the same:
-     *                       the caller is simply not authenticated
+     * Issues a token with the configured access lifetime
+     * ({@code jwt.access-expiration-ms}).
      */
     public String generateToken(String email) {
+        return generateToken(email, expirationMs);
+    }
+
+    /**
+     * Issues a token with an explicit lifetime.
+     *
+     * <p>Refresh rotation needs this: the access token is deliberately
+     * short-lived (minutes), while the refresh token is long-lived (days). The
+     * configured lifetime stays the default so nothing else changes, and this
+     * overload lets the auth service mint the short one without a second
+     * configuration key that could drift from the first.</p>
+     *
+     * <p>A non-positive lifetime is rejected rather than clamped. Minting a
+     * token that is already expired would surface as an unexplained 401 later;
+     * minting one with a negative lifetime is never what the caller meant.</p>
+     *
+     * @param lifetimeMs how long the token is valid, in milliseconds
+     */
+    public String generateToken(String email, long lifetimeMs) {
+        if (lifetimeMs <= 0) {
+            throw new IllegalArgumentException(
+                    "lifetimeMs must be positive, got " + lifetimeMs);
+        }
         Date now = new Date();
         return Jwts.builder()
                 .setSubject(email)
                 .setIssuedAt(now)
-                .setExpiration(new Date(now.getTime() + expirationMs))
+                .setExpiration(new Date(now.getTime() + lifetimeMs))
                 .signWith(key)
                 .compact();
+    }
+
+    /**
+     * The configured access-token lifetime, in milliseconds.
+     *
+     * <p>Exposing it lets the auth service log how long a token it just minted
+     * lives, and lets tests assert the short-lived/long-lived split is
+     * actually configured rather than merely intended.</p>
+     */
+    public long getExpirationMs() {
+        return expirationMs;
     }
 
     public boolean validateToken(String token, UserDetails userDetails) {

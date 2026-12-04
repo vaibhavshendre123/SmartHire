@@ -9,6 +9,7 @@ import {
   Clock,
   Search,
   Users,
+  ShieldAlert,
 } from 'lucide-react'
 import PageHeader from '../../components/ui/PageHeader'
 import StatusBadge from '../../components/ui/StatusBadge'
@@ -19,6 +20,7 @@ import Modal from '../../components/ui/Modal'
 import { RowSkeleton } from '../../components/ui/LoadingSkeleton'
 import { useToast } from '../../components/ui/Toast'
 import { getJobsByRecruiter, updateJobStatus } from '../../api/jobApi'
+import { getCompany } from '../../api/companyApi'
 import { useRecruiterProfile } from '../../hooks/useRecruiterProfile'
 import { postedLabel, splitSkills, formatSalary } from '../../utils/format'
 
@@ -50,6 +52,16 @@ export default function MyJobs() {
   const [statusFilter, setStatusFilter] = useState('ALL')
   // Closing a posting stops candidates seeing it, so it is confirmed first.
   const [pendingClose, setPendingClose] = useState(null)
+  // Whether this recruiter's company may publish. null = unknown (say nothing
+  // rather than guess); the gate itself is enforced server-side and this only
+  // stops people discovering it by clicking Publish.
+  const [canPublish, setCanPublish] = useState(null)
+
+  useEffect(() => {
+    getCompany()
+      .then((c) => setCanPublish(Boolean(c?.canPublishJobs)))
+      .catch(() => setCanPublish(null))
+  }, [])
 
   const load = useCallback(() => {
     if (profileLoading || !recruiterId) {
@@ -171,6 +183,31 @@ export default function MyJobs() {
           </Link>
         }
       />
+
+      {canPublish === false && (
+        <div
+          className="mb-5 flex items-start gap-2.5 rounded-lg border
+            border-amber-200 bg-amber-50 px-4 py-3"
+          role="alert"
+        >
+          <ShieldAlert
+            className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
+            aria-hidden="true"
+          />
+          <p className="text-sm leading-relaxed text-amber-900">
+            Your company isn&apos;t verified yet, so jobs can be drafted but not
+            published.{' '}
+            <Link
+              to="/recruiter/profile"
+              className="font-semibold underline decoration-amber-400 underline-offset-2
+                hover:text-amber-950"
+            >
+              Verify your company
+            </Link>{' '}
+            — it takes a code sent to a company email address.
+          </p>
+        </div>
+      )}
 
       {statusError && (
         <div className="mb-5">

@@ -10,6 +10,8 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * A job posting.
@@ -48,6 +50,21 @@ public class Job {
 
     /** Comma-separated skills the posting asks for. */
     private String requiredSkills;
+
+    /**
+     * Normalised form of {@link #requiredSkills}, one row per skill.
+     *
+     * <p>Named {@code skillSet} to keep {@code requiredSkills} as the display
+     * value every existing reader expects. See
+     * {@link com.example.smarthire.entity.CandidateProfile#getSkillSet()} for
+     * why the pair exists at all.</p>
+     */
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "job_skills",
+            joinColumns = @JoinColumn(name = "job_id", nullable = false),
+            inverseJoinColumns = @JoinColumn(name = "skill_id", nullable = false))
+    @BatchSize(size = 50)
+    private Set<Skill> skillSet = new LinkedHashSet<>();
 
     private Integer experienceRequired;
 

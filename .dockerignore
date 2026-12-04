@@ -1,0 +1,50 @@
+# ===========================================================================
+# .dockerignore - build context hygiene.
+#
+# The rule that actually matters here: the backend build context is the
+# repository root (see docker-compose.yml), and
+# backend/src/main/resources/application-local.properties is a gitignored
+# file that holds real local database credentials and a real JWT signing key.
+# Without the entry below, `COPY src ./src` in docker/Dockerfile would happily
+# bake that file into the image and push it to any registry the image is
+# later sent to. Git ignoring a file does nothing for Docker — Docker has
+# never read .gitignore.
+# ===========================================================================
+
+# --- secrets ---------------------------------------------------------------
+backend/src/main/resources/application-local.properties
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+.env
+.env.*
+!*.env.example
+**/*.pem
+**/*.key
+
+# --- build output ----------------------------------------------------------
+.git
+.github
+.idea
+.vscode
+target
+**/target
+frontend/node_modules
+frontend/dist
+frontend/.vite
+**/coverage
+
+# --- things that are not source -------------------------------------------
+frontend.zip
+docs
+*.md
+!README.md
+**/*.log
+**/Thumbs.db
+**/.DS_Store
+
+# --- Docker definitions themselves ----------------------------------------
+# These change the image only via `docker build`, never inside it.
+docker-compose.yml
+docker-compose.*.yml
+.dockerignore

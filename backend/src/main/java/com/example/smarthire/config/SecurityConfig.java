@@ -87,11 +87,19 @@ public class SecurityConfig {
                     .requestMatchers("/error").permitAll()
                     // Liveness probe — two booleans, no internals.
                     .requestMatchers("/health").permitAll()
-                    // Only the two credential endpoints are public. This used
-                    // to be "/api/v1/auth/**", which would have made every
-                    // future auth endpoint public by default.
+                    // Only the three credential endpoints are public. This
+                    // used to be "/api/v1/auth/**", which would have made
+                    // every future auth endpoint public by default.
+                    //
+                    // /refresh is public by necessity, not by choice: its
+                    // caller is, by definition, someone whose access token
+                    // has already expired. It is not an unauthenticated
+                    // surface in the way login is — the refresh token is 256
+                    // bits of randomness and is single-use, so there is
+                    // nothing to guess and a replay is detected.
                     .requestMatchers(HttpMethod.POST, "/api/v1/auth/register").permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll();
+                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/refresh").permitAll();
 
                 if (apiDocsEnabled) {
                     authz.requestMatchers("/swagger-ui.html", "/swagger-ui/**",
@@ -99,6 +107,12 @@ public class SecurityConfig {
                 }
 
                 authz
+                    // The administrative surface. ADMIN has never been
+                    // registrable — the only one that exists was provisioned
+                    // from the environment by AdminBootstrap — so this rule is
+                    // as strong as the accounts capable of holding the role.
+                    .requestMatchers("/api/v1/admin/**").hasAuthority("ADMIN")
+
                     // Job writes — recruiter/admin only
                     .requestMatchers(HttpMethod.POST, "/api/v1/jobs").hasAnyAuthority("RECRUITER", "ADMIN")
                     .requestMatchers(HttpMethod.PATCH, "/api/v1/jobs/*/status").hasAnyAuthority("RECRUITER", "ADMIN")
@@ -106,6 +120,7 @@ public class SecurityConfig {
                     // Recruiter-scoped reads — never public, never candidate-accessible
                     .requestMatchers(HttpMethod.GET, "/api/v1/jobs/recruiter/*").hasAnyAuthority("RECRUITER", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/v1/applications/job/*").hasAnyAuthority("RECRUITER", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/v1/applications/recruiter").hasAnyAuthority("RECRUITER", "ADMIN")
                     .requestMatchers(HttpMethod.PATCH, "/api/v1/applications/*/status").hasAnyAuthority("RECRUITER", "ADMIN")
 
                     // Personalised job intelligence — a candidate's own
@@ -118,12 +133,55 @@ public class SecurityConfig {
                     .requestMatchers("/api/v1/dashboard/candidate").hasAuthority("CANDIDATE")
                     .requestMatchers("/api/v1/dashboard/**").hasAnyAuthority("RECRUITER", "ADMIN")
 
+                    // Company setup. Recruiters only — a candidate minting a
+                    // company would be able to attach job postings to it, and
+                    // company ownership is what the verification gate reads.
+                    .requestMatchers("/api/v1/company", "/api/v1/company/**")
+                        .hasAnyAuthority("RECRUITER", "ADMIN")
+
+                    // Onboarding. Status is readable by any signed-in role —
+                    // the login redirect has to ask even to learn that there
+                    // is nothing to ask about — but every WRITE is
+                    // candidate-only, for the same reason as resume upload:
+                    // each of these creates a candidate profile on first use,
+                    // and a recruiter minting one would inject a fake
+                    // applicant into the matching pool.
+                    .requestMatchers(HttpMethod.PUT, "/api/v1/onboarding/education")
+                        .hasAuthority("CANDIDATE")
+                    .requestMatchers(HttpMethod.PUT, "/api/v1/onboarding/experience")
+                        .hasAuthority("CANDIDATE")
+                    .requestMatchers(HttpMethod.POST, "/api/v1/onboarding/complete",
+                            "/api/v1/onboarding/skip")
+                        .hasAuthority("CANDIDATE")
+
+                    // Resume upload/download is candidate-only. The service
+                    // creates a candidate profile when none exists, so leaving
+                    // this to the generic authenticated() rule below would
+                    // let a recruiter mint themselves a candidate profile —
+                    // and a candidate profile is exactly what the matching
+                    // engine scores, so that is a way to inject fake
+                    // applicants into recommendations.
+                    .requestMatchers(HttpMethod.POST, "/api/v1/profile/candidate/resume")
+                        .hasAuthority("CANDIDATE")
+                    .requestMatchers(HttpMethod.GET, "/api/v1/profile/candidate/resume")
+                        .hasAuthority("CANDIDATE")
+                    .requestMatchers(HttpMethod.DELETE, "/api/v1/profile/candidate/resume")
+                        .hasAuthority("CANDIDATE")
+
                     // Own-profile reads/writes require authentication
                     .requestMatchers("/api/v1/profile/**").authenticated()
                     .requestMatchers(HttpMethod.GET, "/api/v1/auth/me").authenticated()
+                    // Logout needs a valid access token: it revokes the
+                    // whole session, so it must not be reachable
+                    // anonymously, and it is not matched by the public
+                    // rules above.
+                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()
 
-                    // Own applications
-                    .requestMatchers("/api/v1/applications/my").authenticated()
+                    // Own applications, including the /my/check and /my/...
+                    // sub-routes. The `/**` form is needed alongside the exact
+                    // path because Spring Security 6 matches PathPatterns,
+                    // and `/my/**` does not also match `/my`.
+                    .requestMatchers("/api/v1/applications/my", "/api/v1/applications/my/**").authenticated()
                     .requestMatchers(HttpMethod.POST, "/api/v1/applications/apply/*").hasAuthority("CANDIDATE")
 
                     // Public job browsing. The service layer enforces

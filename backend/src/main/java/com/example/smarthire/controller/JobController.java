@@ -58,8 +58,12 @@ public class JobController {
             @RequestParam(defaultValue = "NEWEST") JobSort sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(jobService.getAllJobs(
-                keyword, skill, location, experience, sort, safePage(page, size)));
+        // Calls searchJobs directly rather than going through
+        // JobService#getAllJobs: that method delegates internally, and an
+        // internal call skips the Spring proxy — so the @Cacheable on
+        // searchJobs would silently never run for the site's hottest route.
+        return ResponseEntity.ok(jobService.searchJobs(
+                new JobQuery(keyword, skill, location, experience, sort), safePage(page, size)));
     }
 
     /**

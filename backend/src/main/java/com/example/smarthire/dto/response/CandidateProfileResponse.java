@@ -22,6 +22,19 @@ public class CandidateProfileResponse {
     private BigDecimal expectedSalaryMin;
     private BigDecimal expectedSalaryMax;
 
+    /*
+     * An uploaded CV. Null when none has been uploaded — the UI treats an
+     * absent resumeFileName as "no file" rather than showing an empty row.
+     *
+     * The server-side stored name is intentionally absent: it is a path
+     * component on disk and callers reach the bytes through the download
+     * endpoint, which re-checks ownership, so leaking it would only widen
+     * what an attacker has to work with.
+     */
+    private String resumeFileName;
+    private Long resumeSizeBytes;
+    private java.time.LocalDateTime resumeUploadedAt;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public String getFullName() { return fullName; }
@@ -40,4 +53,10 @@ public class CandidateProfileResponse {
     public void setExpectedSalaryMin(BigDecimal expectedSalaryMin) { this.expectedSalaryMin = expectedSalaryMin; }
     public BigDecimal getExpectedSalaryMax() { return expectedSalaryMax; }
     public void setExpectedSalaryMax(BigDecimal expectedSalaryMax) { this.expectedSalaryMax = expectedSalaryMax; }
+    public String getResumeFileName() { return resumeFileName; }
+    public void setResumeFileName(String resumeFileName) { this.resumeFileName = resumeFileName; }
+    public Long getResumeSizeBytes() { return resumeSizeBytes; }
+    public void setResumeSizeBytes(Long resumeSizeBytes) { this.resumeSizeBytes = resumeSizeBytes; }
+    public java.time.LocalDateTime getResumeUploadedAt() { return resumeUploadedAt; }
+    public void setResumeUploadedAt(java.time.LocalDateTime resumeUploadedAt) { this.resumeUploadedAt = resumeUploadedAt; }
 }

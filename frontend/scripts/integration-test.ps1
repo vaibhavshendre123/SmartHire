@@ -34,6 +34,67 @@ $r2Email = "it-recr2$sfx@test.com"
 $pw = "Secret123!"
 
 # ---------------------------------------------------------------------------
+# Company verification - the gate in front of publishing.
+#
+# Publishing a job now requires the recruiter's company to be DOMAIN_VERIFIED,
+# so the scripts drive the same path a real recruiter does: set a verification
+# address, request a code, read it back out of MailHog, spend it.
+#
+# That needs notifications enabled and a mail catcher reachable. 'docker
+# compose up' provides both; without them no code can arrive and this returns
+# the reason instead of guessing, so the caller can fail with something
+# actionable rather than a chain of confusing 403s.
+# ---------------------------------------------------------------------------
+function Enable-CompanyVerification($token) {
+  $company = Call PUT "/api/v1/company" @{
+    legalName = "Integration Test Labs Pvt Ltd"
+    displayName = "Integration Test Labs"
+    industry = "Software"
+    employeeCountBand = "SMALL"
+    verificationEmail = "verify-it-$sfx@acme.test"
+  } $token
+  if ($company.Code -ne 200) { return @{ Ok = $false; Why = "company setup returned $($company.Code)" } }
+
+  $req = Call POST "/api/v1/company/verify/request" $null $token
+  if ($req.Code -ne 200) {
+    return @{ Ok = $false; Why = "verification request returned $($req.Code) - is NOTIFY_ENABLED=true and a mail catcher running?" }
+  }
+
+  # Poll rather than sleep once: the relay picks the row up on its own tick.
+  $deadline = (Get-Date).AddSeconds(25)
+  $code = $null
+  while ((Get-Date) -lt $deadline -and -not $code) {
+    try {
+      $mail = Invoke-WebRequest "http://localhost:8025/api/v2/messages?limit=20" -UseBasicParsing -TimeoutSec 5 | ConvertFrom-Json
+      foreach ($item in $mail.items) {
+        $subject = ""
+        if ($item.MIME.Headers.subject) { $subject = $item.MIME.Headers.subject[0] }
+        if ($subject -notlike "*company verification code*") { continue }
+
+        # MailHog returns the body base64-encoded in some versions and plain
+        # in others; try decoding, fall back to the raw text.
+        $body = ""
+        try {
+          $flat = ($item.Content.Body -replace "\s", "")
+          $body = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($flat))
+        } catch { $body = "$($item.Content.Body)" }
+
+        $hit = [regex]::Match($body, "\b(\d{6})\b")
+        if ($hit.Success) { $code = $hit.Groups[1].Value; break }
+      }
+    } catch { /* no mail catcher on this port */ }
+    if (-not $code) { Start-Sleep -Seconds 2 }
+  }
+
+  if (-not $code) { return @{ Ok = $false; Why = "no verification email appeared in MailHog within 25s" } }
+
+  $confirm = Call POST "/api/v1/company/verify/confirm" @{ code = $code } $token
+  if ($confirm.Code -ne 200) { return @{ Ok = $false; Why = "code rejected with $($confirm.Code)" } }
+
+  return @{ Ok = $true; Why = "domain verified ($($req.Data.sentTo))" }
+}
+
+# ---------------------------------------------------------------------------
 # 1. AUTHENTICATION
 # ---------------------------------------------------------------------------
 Write-Output "`n=== 1. AUTHENTICATION ==="
@@ -139,6 +200,19 @@ Check "candidate creating job -> 403" $r.Code 403
 
 $r = Call POST "/api/v1/jobs" @{ title=""; requiredSkills=""; location="" } $rToken
 Check "blank job fields -> 400 (validated)" $r.Code 400
+
+# Publish, which is gated on the company being verified. Everything after this
+# point assumes a published job, so an unverifiable company is an environment
+# problem worth stopping for rather than a cascade of confusing 403s.
+$verification = Enable-CompanyVerification $rToken
+Check "company verified through an emailed code" $verification.Ok $true
+if (-not $verification.Ok) {
+  Write-Output "`nCannot continue: publishing requires a verified company."
+  Write-Output "  Reason: $($verification.Why)"
+  Write-Output "  Run this with 'docker compose up', which starts MailHog on :8025."
+  Write-Output "`nPassed: $passCount   Failed: $failCount"
+  exit 1
+}
 
 $r = Call PATCH "/api/v1/jobs/$jobId/status?status=PUBLISHED" $null $rToken
 Check "publish job" $r.Code 200

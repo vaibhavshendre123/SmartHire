@@ -126,3 +126,24 @@ export function greeting(date = new Date()) {
   if (h < 17) return 'Good afternoon'
   return 'Good evening'
 }
+
+/** WorkMode enum -> label. ANY / missing values show nothing. */
+export function workModeLabel(value) {
+  switch (value) {
+    case 'REMOTE':
+      return 'Remote'
+    case 'HYBRID':
+      return 'Hybrid'
+    case 'ON_SITE':
+      return 'On-site'
+    default:
+      return null
+  }
+}
+
+/** Match score 0-100 -> tone used for colour + wording. */
+export function matchTone(score) {
+  if (score >= 75) return { label: 'Strong match', text: 'text-brand-700', bar: 'bg-brand-500', chip: 'bg-brand-50 text-brand-700 ring-brand-200' }
+  if (score >= 50) return { label: 'Good match', text: 'text-signal-600', bar: 'bg-signal-400', chip: 'bg-signal-100 text-signal-600 ring-signal-400/40' }
+  return { label: 'Partial match', text: 'text-slate-600', bar: 'bg-slate-400', chip: 'bg-slate-100 text-slate-600 ring-slate-200' }
+}

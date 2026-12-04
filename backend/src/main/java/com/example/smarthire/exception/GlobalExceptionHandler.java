@@ -12,6 +12,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -69,6 +70,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidTransitionException.class)
     public ResponseEntity<ProblemDetail> handleInvalidTransition(InvalidTransitionException ex) {
         return ProblemDetails.of(HttpStatus.CONFLICT, ex.getMessage(), ex.getCode());
+    }
+
+    /**
+     * A refresh token that cannot continue a session (revoked, rotated, or
+     * aged out).
+     *
+     * <p>Status comes from the exception, which reports 401, but the code is
+     * {@code SESSION_EXPIRED} rather than {@code UNAUTHORIZED} so the client
+     * knows to sign in from scratch instead of retrying — a retry would
+     * present the same single-use token again and look like a replay.</p>
+     */
+    @ExceptionHandler(SessionExpiredException.class)
+    public ResponseEntity<ProblemDetail> handleSessionExpired(SessionExpiredException ex) {
+        return ProblemDetails.of(ex.getStatus(), ex.getMessage(), ex.getCode());
     }
 
     /* ------------------------------ Spring Security ------------------------ */
@@ -190,6 +205,20 @@ public class GlobalExceptionHandler {
     }
 
     /* ------------------------------ Catch-all ------------------------------ */
+
+    /**
+     * A file larger than {@code spring.servlet.multipart.max-file-size}.
+     *
+     * <p>Without this it lands in the RuntimeException catch-all as a 500 —
+     * a client sending a 6 MB PDF is a client error with a perfectly good
+     * message available, and reporting it as a server fault is both wrong and
+     * useless to whoever hit it.</p>
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ProblemDetail> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        return ProblemDetails.of(HttpStatus.PAYLOAD_TOO_LARGE,
+                "That file is too large. Upload a resume under 5 MB.");
+    }
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ProblemDetail> handleIllegalArgument(IllegalArgumentException ex) {

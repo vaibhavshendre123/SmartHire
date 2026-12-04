@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Edit3, Save, User, CheckCircle2, X, MapPin, Briefcase, FileText } from 'lucide-react'
+import { Edit3, Save, User, CheckCircle2, X, MapPin, Briefcase, FileText, GraduationCap } from 'lucide-react'
 import PageHeader from '../../components/ui/PageHeader'
 import Card from '../../components/ui/Card'
 import Input from '../../components/ui/Input'
@@ -14,6 +14,8 @@ import {
   updateCandidateProfile,
 } from '../../api/profileApi'
 import { useCandidateProfile } from '../../hooks/useCandidateProfile'
+import ResumeFileUpload from '../../components/ResumeFileUpload'
+import { getOnboardingStatus } from '../../api/onboardingApi'
 import { splitSkills } from '../../utils/format'
 
 const EMPTY = { fullName: '', skills: '', experienceYears: '', resumeLink: '' }
@@ -61,6 +63,25 @@ export default function CandidateProfile() {
   // True once a profile has been saved in this session — lets view mode render
   // immediately after a create, before the refreshed response arrives.
   const [saved, setSaved] = useState(false)
+  // Education and experience live behind the onboarding API rather than the
+  // profile response, so they are fetched separately and shown read-only here
+  // — editing them is the wizard's job, and duplicating that form would give
+  // the app two places that can disagree about a date.
+  const [history, setHistory] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getOnboardingStatus({ force: true })
+      .then((data) => {
+        if (!cancelled) setHistory(data)
+      })
+      // The profile is still useful without this section; a failure here
+      // should not fail the page.
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [profile])
 
   // Populate the form from the server response.
   useEffect(() => {
@@ -222,23 +243,37 @@ export default function CandidateProfile() {
               <FileText className="h-4 w-4 text-slate-400" aria-hidden="true" />
               Resume
             </h3>
+
+            {/* The uploaded file — replaceable here without entering edit mode,
+                because swapping a PDF is not editing a profile. */}
+            <ResumeFileUpload
+              resume={
+                profile?.resumeFileName
+                  ? { name: profile.resumeFileName, size: profile.resumeSizeBytes }
+                  : null
+              }
+              onChanged={refresh}
+            />
+
             {form.resumeLink ? (
               <a
                 href={form.resumeLink}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium
+                className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium
                   text-brand-700 transition-colors hover:text-brand-800"
               >
-                View resume
+                View hosted resume
                 <span className="text-slate-400">↗</span>
               </a>
             ) : (
-              <p className="mt-2 text-sm italic text-slate-400">
-                No resume link added yet.
+              <p className="mt-3 text-sm italic text-slate-400">
+                No hosted resume link — add one while editing if you keep your CV online.
               </p>
             )}
           </div>
+
+          <EducationAndExperience history={history} />
 
           <div className="mt-6 flex flex-wrap items-center gap-3 border-t
             border-line pt-5">
@@ -333,5 +368,96 @@ export default function CandidateProfile() {
         </Card>
       )}
     </div>
+  )
+}
+
+const TYPE_LABELS = {
+  INTERNSHIP: 'Internship',
+  FULL_TIME: 'Full-time',
+  PART_TIME: 'Part-time',
+  CONTRACT: 'Contract',
+  FREELANCE: 'Freelance',
+}
+
+/** "2024-06-01" -> "Jun 2024". The API always writes the first of the month. */
+function monthYear(value) {
+  if (!value) return null
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
+}
+
+function period(entry) {
+  const start = monthYear(entry.startDate)
+  const end = entry.current ? 'Present' : monthYear(entry.endDate)
+  if (!start && !end) return ''
+  return [start, end].filter(Boolean).join(' – ')
+}
+
+/**
+ * Education and work history, read-only.
+ *
+ * <p>Shown here so the data collected during onboarding is not invisible
+ * afterwards, but <b>edited only in the wizard</b>. Two forms writing the same
+ * list would mean two validation rules and two ways for a date to be wrong;
+ * the wizard is where the candidate is walked through it, so that is where it
+ * stays editable.</p>
+ */
+function EducationAndExperience({ history }) {
+  const education = history?.educationEntries || []
+  const experience = history?.experienceEntries || []
+
+  if (education.length === 0 && experience.length === 0) return null
+
+  return (
+    <>
+      {education.length > 0 && (
+        <div className="mt-6 border-t border-line pt-5">
+          <h3 className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <GraduationCap className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            Education
+          </h3>
+          <ul className="mt-3 space-y-3">
+            {education.map((entry) => (
+              <li key={entry.id} className="text-sm">
+                <p className="font-medium text-slate-800">{entry.degree}</p>
+                <p className="mt-0.5 text-slate-500">
+                  {entry.institution}
+                  {entry.fieldOfStudy ? ` · ${entry.fieldOfStudy}` : ''}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {[entry.startYear, entry.endYear].filter(Boolean).join(' – ')}
+                  {entry.grade ? ` · ${entry.grade}` : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {experience.length > 0 && (
+        <div className="mt-6 border-t border-line pt-5">
+          <h3 className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <Briefcase className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            Experience
+          </h3>
+          <ul className="mt-3 space-y-3">
+            {experience.map((entry) => (
+              <li key={entry.id} className="text-sm">
+                <p className="font-medium text-slate-800">{entry.title}</p>
+                <p className="mt-0.5 text-slate-500">
+                  {entry.company}
+                  {entry.type ? ` · ${TYPE_LABELS[entry.type] || entry.type}` : ''}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400">{period(entry)}</p>
+                {entry.description && (
+                  <p className="mt-1 text-slate-600">{entry.description}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   )
 }

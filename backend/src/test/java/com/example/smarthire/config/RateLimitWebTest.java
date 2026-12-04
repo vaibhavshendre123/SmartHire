@@ -2,6 +2,7 @@ package com.example.smarthire.config;
 
 import com.example.smarthire.controller.AuthController;
 import com.example.smarthire.repository.UserRepository;
+import com.example.smarthire.service.RefreshTokenService;
 import com.example.smarthire.service.UserDetailsServiceImpl;
 import com.example.smarthire.util.JwtUtil;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,6 +65,14 @@ class RateLimitWebTest {
 
     @MockBean
     private UserDetailsServiceImpl userDetailsService;
+
+    /**
+     * Login mints an access + refresh pair through this service, so the
+     * controller cannot be constructed without it. Mocked because these tests
+     * assert throttling, not token issuance.
+     */
+    @MockBean
+    private RefreshTokenService refreshTokenService;
 
     @Autowired
     private RateLimitFilter rateLimitFilter;

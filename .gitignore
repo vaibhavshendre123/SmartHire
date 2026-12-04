@@ -23,6 +23,14 @@ frontend/.vite/
 *.jar
 !**/src/**/wrapper/maven-wrapper.jar
 
+# Archive artifacts. A zip of the repo is how .env, .idea and node_modules end
+# up in someone's inbox: git excludes them, but a hand-rolled archive reads
+# the working tree, not the index. Ship a clone, not a zip.
+*.zip
+*.tar
+*.tar.gz
+*.7z
+
 # ------------------------------- runtime -----------------------------------
 *.log
 logs/

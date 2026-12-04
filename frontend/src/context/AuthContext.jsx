@@ -1,8 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { login as apiLogin, register as apiRegister } from '../api/authApi'
+import {
+  login as apiLogin,
+  register as apiRegister,
+  logout as apiLogout,
+} from '../api/authApi'
 import {
   tokenStore,
   userStore,
+  refreshTokenStore,
   recruiterIdStore,
   RECRUITER_PROFILE_KEY,
 } from '../api/axios'
@@ -58,6 +63,10 @@ export function AuthProvider({ children }) {
   async function login(email, password) {
     const data = await apiLogin({ email, password })
     tokenStore.set(data.token)
+    // Stored alongside the access token so the interceptor can rotate the
+    // pair. Absent on an older response, this is simply skipped and the
+    // session behaves exactly as it did before refresh tokens existed.
+    if (data.refreshToken) refreshTokenStore.set(data.refreshToken)
     userStore.set({ email: data.email, role: data.role })
     setToken(data.token)
     setUser({ email: data.email, role: data.role })
@@ -70,15 +79,41 @@ export function AuthProvider({ children }) {
     return res.data
   }
 
+  /**
+   * Signs out.
+   *
+   * <p>Local state is cleared <b>first and synchronously</b>, so the UI never
+   * waits on a network round-trip to appear signed out. The server-side
+   * revoke is then fired in the background using the access token captured
+   * before the stores were cleared — the interceptor reads the header from
+   * storage, so calling it afterwards would send an anonymous request.</p>
+   *
+   * <p>Revoking matters: clearing localStorage alone only hides the session
+   * from this browser. The refresh token exists server-side as a hash, so
+   * anything that copied it would keep working until it expired. Firing it
+   * best-effort is deliberate — a logout that fails offline must still log
+   * the user out of their own machine.</p>
+   */
   function logout() {
+    const tokenAtLogout = tokenStore.get()
+    const refreshTokenAtLogout = refreshTokenStore.get()
+
     tokenStore.clear()
     userStore.clear()
+    refreshTokenStore.clear()
     setRecruiterId(null)
     localStorage.removeItem(RECRUITER_PROFILE_KEY)
     localStorage.removeItem('smarthire.candidateProfile')
     setToken(null)
     setUser(null)
     setSessionExpired(false)
+
+    if (tokenAtLogout) {
+      apiLogout(tokenAtLogout, refreshTokenAtLogout).catch(() => {
+        // Best effort: the session is already gone from this browser, and a
+        // leaked refresh token still dies on its own expiry.
+      })
+    }
   }
 
   const value = useMemo(

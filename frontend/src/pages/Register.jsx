@@ -4,7 +4,7 @@ import { Check, UserRound, Briefcase, Eye, EyeOff } from 'lucide-react'
 import Input from '../components/ui/Input'
 import Button from '../components/ui/Button'
 import ErrorMessage from '../components/ui/ErrorMessage'
-import Logo from '../components/Logo'
+import AuthShell from '../components/AuthShell'
 import { useAuth } from '../context/AuthContext'
 
 const ROLES = [
@@ -43,7 +43,7 @@ function validate(form) {
 }
 
 export default function Register() {
-  const { register } = useAuth()
+  const { register, login } = useAuth()
   const navigate = useNavigate()
 
   const [form, setForm] = useState({
@@ -76,14 +76,33 @@ export default function Register() {
     setLoading(true)
     try {
       // Backend accepts { email, password, role } and returns 201.
+      const email = form.email.trim()
       await register({
-        email: form.email.trim(),
+        email,
         password: form.password,
         role: form.role,
       })
+
+      // Sign the new account in immediately rather than sending it to the
+      // sign-in page first. The account was just created with these exact
+      // credentials, so there is nothing to re-verify, and the detour loses
+      // people at the exact moment they have decided to use the product.
+      //
+      // Failure here is not a failure to register — the account exists. Fall
+      // back to the old behaviour of signing in by hand.
+      try {
+        await login(email, form.password)
+      } catch {
+        setDone(true)
+        setTimeout(() => navigate('/login', { replace: true }), 1600)
+        return
+      }
+
       setDone(true)
-      // Auto-forward to login after a short, readable confirmation.
-      setTimeout(() => navigate('/login', { replace: true }), 1600)
+      // Candidates go to the setup wizard; recruiters have no wizard yet.
+      const next =
+        form.role === 'RECRUITER' ? '/recruiter/dashboard' : '/onboarding'
+      setTimeout(() => navigate(next, { replace: true }), 1600)
     } catch (err) {
       // 409 "Email already registered" surfaces here via friendlyMessage.
       setServerError(err)
@@ -96,13 +115,8 @@ export default function Register() {
     return (
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md items-center
         justify-center px-4 py-12 sm:px-6">
-        <div className="w-full overflow-hidden rounded-2xl border border-white/80
-          bg-surface p-8 text-center shadow-raised">
-          <div
-            className="-mx-8 -mt-8 mb-6 h-1.5"
-            style={{ backgroundImage: 'linear-gradient(90deg, #4f46e5, #9333ea)' }}
-            aria-hidden="true"
-          />
+        <div className="w-full rounded-xl border border-line bg-surface p-8
+          text-center shadow-card">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full
             bg-green-100 text-green-700">
             <Check className="h-6 w-6" aria-hidden="true" />
@@ -111,7 +125,7 @@ export default function Register() {
             Account created
           </h1>
           <p className="mt-2 text-sm text-slate-500">
-            Your SmartHire account is ready. Taking you to the sign in page…
+            You&apos;re signed in. Taking you to set up your profile…
           </p>
         </div>
       </div>
@@ -119,28 +133,11 @@ export default function Register() {
   }
 
   return (
-    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col
-      justify-center px-4 py-12 sm:px-6">
-      <div className="text-center">
-        <Link to="/" className="inline-flex items-center justify-center" aria-label="SmartHire home">
-          <Logo />
-        </Link>
-      </div>
-
-      <div className="mt-6 overflow-hidden rounded-2xl border border-white/80
-        bg-surface p-6 shadow-raised sm:p-8">
-        {/* Accent strip — bleeds to the card edges via negative margins */}
-        <div
-          className="-mx-6 -mt-6 mb-6 h-1.5 sm:-mx-8 sm:-mt-8"
-          style={{ backgroundImage: 'linear-gradient(90deg, #4f46e5, #9333ea)' }}
-          aria-hidden="true"
-        />
-
+    <AuthShell>
+      <div className="rounded-xl border border-line bg-surface p-6 shadow-card
+        sm:p-8">
         <div className="text-center">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">
-            Get started
-          </p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
             Create your account
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
@@ -305,6 +302,6 @@ export default function Register() {
       <p className="mt-4 text-center text-xs text-slate-400">
         Your role decides which dashboard you can access.
       </p>
-    </div>
+    </AuthShell>
   )
 }

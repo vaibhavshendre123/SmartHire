@@ -20,9 +20,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -47,6 +50,9 @@ class ApplicationServiceSecurityTest {
 
     private static final String CANDIDATE = "applicant@test.com";
 
+    /** Matches the id the {@code job(...)} helper assigns. */
+    private static final Long JOB_ID = 7L;
+
     @Mock
     private ApplicationRepository applicationRepository;
 
@@ -55,6 +61,14 @@ class ApplicationServiceSecurityTest {
 
     @Mock
     private CandidateProfileRepository candidateProfileRepository;
+
+    /**
+     * Notifications are out of scope for these tests: what matters here is
+     * authorization and state transitions. Mocking it keeps the test about
+     * that, and means a test run never depends on a mail transport existing.
+     */
+    @Mock
+    private EmailNotificationService emailNotificationService;
 
     @Mock
     private MatchingService matchingService;
@@ -187,20 +201,61 @@ class ApplicationServiceSecurityTest {
     /* ------------------------------ sorting -------------------------------- */
 
     @Test
-    @DisplayName("a null match score sorts last instead of throwing a 500")
-    void nullMatchScoreDoesNotExplode() {
-        Application withScore = application(1L, 80);
-        Application withoutScore = application(2L, null);
-        Application alsoScored = application(3L, 40);
+    @DisplayName("the candidate list asks the database for best-match-first ordering")
+    void orderingIsPushedToTheDatabase() {
+        ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+        when(applicationRepository.findPageByCandidateUserEmail(eq(CANDIDATE), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(application(1L, 80))));
 
-        when(applicationRepository.findByCandidateUserEmail(eq(CANDIDATE), any(Pageable.class)))
-                .thenReturn(Arrays.asList(withoutScore, alsoScored, withScore));
+        applicationService.getMyApplications(CANDIDATE, PageRequest.of(0, 10));
 
-        List<ApplicationResponse> results = applicationService.getMyApplications(CANDIDATE);
+        verify(applicationRepository).findPageByCandidateUserEmail(eq(CANDIDATE), captor.capture());
 
-        assertThat(results)
+        // The page request the caller asked for must survive...
+        assertThat(captor.getValue().getPageNumber()).isZero();
+        assertThat(captor.getValue().getPageSize()).isEqualTo(10);
+
+        // ...and carry the ordering, because a paged list sorted in memory
+        // would be sorted only within its own page.
+        assertThat(captor.getValue().getSort().stream()
+                .map(order -> order.getProperty() + " " + order.getDirection()))
+                .containsExactly("matchScore DESC", "appliedAt DESC");
+    }
+
+    @Test
+    @DisplayName("an unscored application still sorts last rather than crashing the sort")
+    void nullMatchScoreIsHandledByTheSortDefinition() {
+        // The old implementation compared scores in Java, so a null unboxed
+        // and threw a 500; the null-safety now lives in the ORDER BY, where
+        // MySQL places NULLs last under DESC. What this test pins is that the
+        // column being ordered is the nullable one and the mapping tolerates
+        // it - the ordering itself is exercised by the container-backed test.
+        Application unscored = application(2L, null);
+        when(applicationRepository.findPageByCandidateUserEmail(eq(CANDIDATE), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(unscored)));
+
+        Page<ApplicationResponse> results = applicationService.getMyApplications(
+                CANDIDATE, PageRequest.of(0, 10));
+
+        assertThat(results.getContent())
                 .extracting(ApplicationResponse::getMatchScore)
-                .containsExactly(80, 40, null);
+                .containsExactly((Integer) null);
+    }
+
+    /* ------------------------------ filtering ------------------------------ */
+
+    @Test
+    @DisplayName("a recruiter's status filter reaches the database instead of being applied client-side")
+    void statusFilterIsDelegated() {
+        ArgumentCaptor<ApplicationStatus> status = ArgumentCaptor.forClass(ApplicationStatus.class);
+        when(applicationRepository.findPageByJobId(eq(JOB_ID), any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(application(1L, 70))));
+
+        applicationService.getApplicationsForJob(JOB_ID, ApplicationStatus.SHORTLISTED,
+                PageRequest.of(0, 20));
+
+        verify(applicationRepository).findPageByJobId(eq(JOB_ID), status.capture(), any(Pageable.class));
+        assertThat(status.getValue()).isEqualTo(ApplicationStatus.SHORTLISTED);
     }
 
     /* ------------------------------- helpers ------------------------------- */

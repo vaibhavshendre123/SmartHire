@@ -101,7 +101,7 @@ public class RecommendationService {
         response.setMatchScore(match.getScore());
         response.setMatchedSkills(match.getMatchedSkills());
         response.setMissingSkills(match.getMissingSkills());
-        response.setJob(jobService.toResponse(job));
+        response.setJob(JobService.toResponse(job));
         return response;
     }
 

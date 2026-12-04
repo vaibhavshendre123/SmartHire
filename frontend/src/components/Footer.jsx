@@ -31,6 +31,11 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
+                <Link to="/saved" className="text-sm text-slate-500 transition-colors hover:text-slate-900">
+                  Saved Jobs
+                </Link>
+              </li>
+              <li>
                 <Link to="/#how-it-works" className="text-sm text-slate-500 transition-colors hover:text-slate-900">
                   How it Works
                 </Link>

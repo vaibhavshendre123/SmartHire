@@ -1,0 +1,141 @@
+# ===========================================================================
+# SmartHire - one-command local stack.
+#
+#   docker compose up --build
+#
+# brings up MySQL, the Spring Boot API on :8080, the React SPA on :5173 and
+# MailHog on :8025, with nginx proxying /api to the backend so the browser sees
+# one origin. Notifications the backend queues appear in MailHog's UI.
+#
+# Everything below has working defaults so a fresh clone starts with no setup
+# at all. Those defaults are DEVELOPMENT credentials: they are committed on
+# purpose, they are not secret, and they must never be reused outside this
+# compose file. See "Production" at the end.
+# ===========================================================================
+
+name: smarthire
+
+services:
+  # -------------------------------------------------------------------------
+  # MySQL 8
+  #
+  # Healthcheck first-class because "started" and "accepting queries" are not
+  # the same thing: the backend's Flyway migration runs on boot and will fail
+  # against a MySQL that is still initialising its data directory. The
+  # depends_on condition below waits for the probe, not for the process.
+  # -------------------------------------------------------------------------
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: SMARTHIRE
+      MYSQL_USER: smarthire
+      MYSQL_PASSWORD: smarthire
+      MYSQL_ROOT_PASSWORD: root
+      TZ: UTC
+    ports:
+      - "3306:3306"
+    volumes:
+      - smarthire-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # -------------------------------------------------------------------------
+  # Spring Boot API
+  # -------------------------------------------------------------------------
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+      mailhog:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      # host "db" is the compose service name; it resolves on the compose network.
+      DB_URL: jdbc:mysql://db:3306/SMARTHIRE?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: smarthire
+      DB_PASSWORD: smarthire
+      # The image contains no application-local.properties (it is gitignored
+      # and additionally excluded by .dockerignore), so every value the
+      # "local" profile would have supplied must arrive as an environment
+      # variable. That is the same contract a real deployment uses.
+      #
+      # DEV-ONLY SIGNING KEY. Committed, predictable, and therefore worthless
+      # as a secret. Generate a real one per environment with:
+      #     openssl rand -hex 64
+      JWT_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      # The SPA is served from the same origin via nginx in this setup, so the
+      # allow-list is a safety net rather than the load-bearing path.
+      CORS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      # Swagger stays on locally because it is useful while developing. A real
+      # deployment sets API_DOCS_ENABLED=false.
+      API_DOCS_ENABLED: "true"
+      # Email via the transactional outbox, delivered to MailHog below.
+      # SPRING_MAIL_HOST is read directly by Spring's relaxed binding - it is
+      # not declared in application.properties precisely so that an
+      # environment which does not set it gets NO JavaMailSender bean (and
+      # therefore no accidental outbound mail).
+      SPRING_MAIL_HOST: mailhog
+      SPRING_MAIL_PORT: 1025
+      NOTIFY_ENABLED: "true"
+      # Administrator account, provisioned by AdminBootstrap at startup.
+      # Deliberately not defaulted: an empty ADMIN_EMAIL means no administrator
+      # exists, which is the safe state. Set both to create one -
+      #
+      #   ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=<something strong> docker compose up
+      #
+      # Compose substitutes from the shell/`.env` when set and renders the empty
+      # string when not, so an unset pair still boots with no admin at all.
+      # The password is never written into an image or a committed file, and it
+      # is never overwritten on restart.
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ports:
+      - "8080:8080"
+    volumes:
+      - smarthire-uploads:/app/uploads
+
+  # -------------------------------------------------------------------------
+  # React SPA - static build behind nginx, /api proxied to the backend.
+  # -------------------------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+  # -------------------------------------------------------------------------
+  # MailHog - a local SMTP sink with a UI at http://localhost:8025.
+  #
+  # Nothing in this stack can send real email, and nothing should: a dev
+  # machine that can deliver mail will eventually deliver some by accident.
+  # MailHog accepts everything and shows it in the browser instead.
+  # -------------------------------------------------------------------------
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # web UI
+
+volumes:
+  smarthire-db:
+  smarthire-uploads:
+
+# ---------------------------------------------------------------------------
+# Production
+#
+# This file is for local development. It commits its credentials, publishes
+# MySQL on 3306, and keeps Swagger on — all correct here, all wrong in
+# production. For a real deployment: do not reuse these passwords, do not
+# publish the database port, set API_DOCS_ENABLED=false, terminate TLS at the
+# edge, and supply JWT_SECRET from a secret manager.
+# ---------------------------------------------------------------------------

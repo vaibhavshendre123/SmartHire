@@ -7,17 +7,62 @@ import { api } from './axios'
  */
 
 /**
- * GET /api/v1/jobs?page=&size= -> Spring Page<JobResponse>
- * The backend now returns PUBLISHED postings only.
+ * GET /api/v1/jobs — PUBLISHED postings only, filtered and sorted in the
+ * database. All filters are optional.
+ *
+ *   keyword     title / description / skills text match
+ *   skill       a single required skill
+ *   location    city text match
+ *   experience  the candidate's years of experience: returns roles that ask
+ *               for this many years or fewer
+ *   sort        NEWEST (default) | OLDEST | RELEVANT
  */
-export function getJobs({ page = 0, size = 10 } = {}) {
-  return api.get('/api/v1/jobs', { params: { page, size } }).then((r) => r.data)
+export function searchJobs({
+  keyword = '',
+  skill = '',
+  location = '',
+  experience = '',
+  sort = 'NEWEST',
+  page = 0,
+  size = 10,
+} = {}) {
+  const params = { sort, page, size }
+  if (keyword) params.keyword = keyword
+  if (skill) params.skill = skill
+  if (location) params.location = location
+  if (experience !== '' && experience != null) params.experience = experience
+  return api.get('/api/v1/jobs', { params }).then((r) => r.data)
 }
 
-/** GET /api/v1/jobs/search?skill=&location=&page=&size= (PUBLISHED only) */
-export function searchJobs({ skill = '', location = '', page = 0, size = 10 } = {}) {
+/** Latest published jobs (no filters). */
+export function getJobs(options = {}) {
+  return searchJobs(options)
+}
+
+/**
+ * GET /api/v1/jobs/{id}/match (CANDIDATE) -> MatchResult
+ * { score, matchedSkills[], missingSkills[], skillsScore, experienceScore,
+ *   locationScore, salaryScore, workModeScore, ... }
+ * Resolves to null when the caller has no profile yet (404) so the UI can
+ * simply hide the panel.
+ */
+export async function getJobMatch(id) {
+  try {
+    const res = await api.get(`/api/v1/jobs/${id}/match`)
+    return res.data
+  } catch (err) {
+    if (err.response?.status === 404 || err.response?.status === 403) return null
+    throw err
+  }
+}
+
+/**
+ * GET /api/v1/jobs/recommended?limit= (CANDIDATE)
+ * -> [{ matchScore, matchedSkills[], missingSkills[], job }]
+ */
+export function getRecommendedJobs(limit = 6) {
   return api
-    .get('/api/v1/jobs/search', { params: { skill, location, page, size } })
+    .get('/api/v1/jobs/recommended', { params: { limit } })
     .then((r) => r.data)
 }
 

@@ -4,6 +4,7 @@ import com.example.smarthire.config.JwtAuthFilter;
 import com.example.smarthire.config.SecurityConfig;
 import com.example.smarthire.config.SecurityProblemHandlers;
 import com.example.smarthire.repository.UserRepository;
+import com.example.smarthire.service.RefreshTokenService;
 import com.example.smarthire.service.UserDetailsServiceImpl;
 import com.example.smarthire.util.JwtUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -80,6 +81,15 @@ class AuthControllerWebTest {
 
     @MockBean
     private UserDetailsServiceImpl userDetailsService;
+
+    /**
+     * Login now mints an access + refresh pair through this service, so the
+     * controller cannot be constructed without it. Mocked like every other
+     * collaborator here: this class asserts on the security chain, not on
+     * token issuance, and issuing a token would need the database.
+     */
+    @MockBean
+    private RefreshTokenService refreshTokenService;
 
     /* --------------------------- role escalation -------------------------- */
 

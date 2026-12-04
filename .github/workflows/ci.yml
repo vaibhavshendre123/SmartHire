@@ -14,23 +14,17 @@ jobs:
   backend:
     name: Backend (mvn verify)
     runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: ci
-          MYSQL_DATABASE: SMARTHIRE
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=20
+    # No MySQL service container: the integration tests start their own
+    # throwaway MySQL via Testcontainers (see MySqlTestSupport). That keeps
+    # this job hermetic — nothing here can pass because a database happened to
+    # be configured — and means local `mvn verify` and CI run the identical
+    # path. Docker is available on GitHub-hosted runners, which is the one
+    # thing Testcontainers needs.
     env:
-      DB_URL: jdbc:mysql://localhost:3306/SMARTHIRE?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-      DB_USERNAME: root
-      DB_PASSWORD: ci
+      # Still required as an environment variable rather than supplied by the
+      # container: it configures the JwtUtil bean, which has no default and is
+      # instantiated during the full-context boot.
+      #
       # Test-only secret. Never reuse outside CI; >= 32 bytes or startup fails.
       JWT_SECRET: ci-only-signing-key-not-for-production-0123456789abcdef
       CORS_ALLOWED_ORIGINS: http://localhost:5173

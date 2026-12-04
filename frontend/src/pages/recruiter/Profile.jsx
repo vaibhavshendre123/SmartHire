@@ -13,6 +13,7 @@ import {
 } from '../../api/profileApi'
 import { useRecruiterProfile } from '../../hooks/useRecruiterProfile'
 import { useAuth } from '../../context/AuthContext'
+import CompanySetup from '../../components/company/CompanySetup'
 import { nameFromEmail } from '../../utils/format'
 
 const EMPTY = { companyName: '', designation: '' }
@@ -220,6 +221,11 @@ export default function RecruiterProfile() {
             </form>
           </Card>
         )}
+
+        {/* Structured company details + domain verification. Separate from the
+            recruiter form above: that one says who *you* are inside the
+            company, this one says what the company is and what it has proved. */}
+        <CompanySetup />
 
         {/* Helpful next step */}
         {exists && (

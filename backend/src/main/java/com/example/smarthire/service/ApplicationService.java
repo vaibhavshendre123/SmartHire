@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -24,17 +25,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class ApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(ApplicationService.class);
-
-    /** Ceiling for the unpaginated application lists. */
-    private static final int MAX_LIST_SIZE = 500;
 
     @Autowired
     private ApplicationRepository applicationRepository;
@@ -47,6 +43,9 @@ public class ApplicationService {
 
     @Autowired
     private MatchingService matchingService;
+
+    @Autowired
+    private EmailNotificationService emailNotificationService;
 
     /**
      * Records a candidate's application to a job.
@@ -108,7 +107,12 @@ public class ApplicationService {
         application.setAppliedAt(LocalDateTime.now());
 
         try {
-            return toResponse(applicationRepository.save(application));
+            Application saved = applicationRepository.save(application);
+            // Queued in the SAME transaction as the insert (see
+            // EmailNotificationService), so a committed application always
+            // has its notification and a rolled-back one never does.
+            emailNotificationService.onApplicationReceived(saved);
+            return toResponse(saved);
         } catch (DataIntegrityViolationException raceLost) {
             // Somebody inserted the same pair between the check and the insert.
             log.info("Lost duplicate-application race for job {} and candidate {}",
@@ -118,35 +122,87 @@ public class ApplicationService {
         }
     }
 
-    /** The candidate's own applications, best match first, bounded. */
+    /**
+     * The candidate's own applications, best match first.
+     *
+     * <p><b>Ordering is the database's job, not the application's.</b> This
+     * used to fetch a bounded page and then re-sort it in memory with
+     * {@link #byMatchScore()} — which is fine while every row fits in one
+     * response, and wrong the moment the list is paginated: sorting page 0
+     * tells you nothing about which rows belong on page 1, so paging would
+     * silently duplicate and skip rows. The sort now travels in the
+     * {@link Pageable} and is applied by MySQL across the whole result set.</p>
+     *
+     * <p>MySQL sorts NULL {@code match_score} last under {@code DESC}, which
+     * is the same "nulls last" policy the in-memory comparator had, so
+     * applications written before scoring existed still land at the bottom
+     * rather than crashing the sort.</p>
+     */
     @Transactional(readOnly = true)
-    public List<ApplicationResponse> getMyApplications(String candidateEmail) {
-        Pageable newestFirst = PageRequest.of(0, MAX_LIST_SIZE,
-                Sort.by(Sort.Direction.DESC, "appliedAt"));
-        return applicationRepository.findByCandidateUserEmail(candidateEmail, newestFirst).stream()
-                .sorted(byMatchScore())
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+    public Page<ApplicationResponse> getMyApplications(String candidateEmail, Pageable pageable) {
+        return applicationRepository
+                .findPageByCandidateUserEmail(candidateEmail, bestMatchFirst(pageable))
+                .map(this::toResponse);
     }
 
     /**
      * Applicants for one job — recruiters only, reached through an ownership
      * check in the controller.
+     *
+     * @param status optional status filter, applied in the database so that a
+     *               filtered view is still paginated correctly. A recruiter
+     *               with 500 applicants does not have "12 shortlisted" spread
+     *               across client-side filtered pages.
      */
     @Transactional(readOnly = true)
-    public List<ApplicationResponse> getApplicationsForJob(Long jobId) {
-        Pageable newestFirst = PageRequest.of(0, MAX_LIST_SIZE,
-                Sort.by(Sort.Direction.DESC, "appliedAt"));
-        return applicationRepository.findByJobId(jobId, newestFirst).stream()
-                .sorted(byMatchScore())
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+    public Page<ApplicationResponse> getApplicationsForJob(Long jobId, ApplicationStatus status,
+                                                           Pageable pageable) {
+        return applicationRepository
+                .findPageByJobId(jobId, status, bestMatchFirst(pageable))
+                .map(this::toResponse);
+    }
+
+    /**
+     * Applications across all of the recruiter's jobs, in one paginated list.
+     *
+     * <p>Replaces the client-side fan-out described on the repository method.
+     * The recruiter identity is the authenticated caller's own email — it is
+     * never taken from the request — so this cannot be used to read another
+     * recruiter's pipeline.</p>
+     */
+    @Transactional(readOnly = true)
+    public Page<ApplicationResponse> getApplicationsForRecruiter(String recruiterEmail,
+                                                                 Long jobId,
+                                                                 ApplicationStatus status,
+                                                                 Pageable pageable) {
+        return applicationRepository
+                .findPageForRecruiter(recruiterEmail, jobId, status, bestMatchFirst(pageable))
+                .map(this::toResponse);
+    }
+
+    /**
+     * Whether the candidate has already applied to the given job.
+     *
+     * <p>Backed by the {@code (job_id, candidate_id)} unique index, so this is
+     * an index seek rather than a scan, and unlike "load a page and look" it
+     * cannot give the wrong answer for a candidate with many applications.</p>
+     *
+     * <p>Returns {@code false} for a caller with no candidate profile: they
+     * cannot have applied, and treating a missing profile as "not applied" is
+     * both correct and fail-safe, since applying will fail on the profile
+     * lookup anyway.</p>
+     */
+    @Transactional(readOnly = true)
+    public boolean hasApplied(String candidateEmail, Long jobId) {
+        return candidateProfileRepository.findByUserEmail(candidateEmail)
+                .map(candidate -> applicationRepository.existsByJobIdAndCandidateId(
+                        jobId, candidate.getId()))
+                .orElse(false);
     }
 
     /** Used by controllers for ownership checks before mutating an application. */
     @Transactional(readOnly = true)
-    public Long findJobIdForApplication(Long applicationId) {
-        return applicationRepository.findById(applicationId)
+    public Long findJobIdForApplication(Long applicationId) {        return applicationRepository.findById(applicationId)
                 .map(app -> app.getJob().getId())
                 .orElseThrow(() -> new NotFoundException("Application not found with id: " + applicationId));
     }
@@ -163,6 +219,22 @@ public class ApplicationService {
                 .stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    /**
+     * Applies the "best match first" ordering to a caller-supplied pageable.
+     *
+     * <p>Kept in one place so every application list sorts identically: match
+     * score descending, then newest first as the tie-break. Ordering the
+     * secondary column matters — without it, rows sharing the same score (very
+     * common: unscored legacy rows are all null) would come back in whatever
+     * order the storage engine felt like, and paging through them would
+     * reshuffle on every request.</p>
+     */
+    private Pageable bestMatchFirst(Pageable pageable) {
+        Sort order = Sort.by(Sort.Direction.DESC, "matchScore")
+                .and(Sort.by(Sort.Direction.DESC, "appliedAt"));
+        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), order);
     }
 
     /** Newest applications across the recruiter's own jobs. */
@@ -196,7 +268,12 @@ public class ApplicationService {
         }
 
         application.setStatus(status);
-        return toResponse(applicationRepository.save(application));
+        Application saved = applicationRepository.save(application);
+        // Same transaction as the status write, so the email and the change
+        // commit together — the whole reason this is an outbox and not a
+        // send-then-continue.
+        emailNotificationService.onApplicationStatusChanged(saved, current);
+        return toResponse(saved);
     }
 
     /* ------------------------------------------------------------------ */
@@ -223,19 +300,5 @@ public class ApplicationService {
             response.setResumeLink(candidate.getResumeLink());
         }
         return response;
-    }
-
-    /**
-     * Best match first.
-     *
-     * <p>{@code Comparator.comparingInt(Application::getMatchScore)} unboxes
-     * the score, so a single null value threw {@link NullPointerException} and
-     * surfaced as a 500 for an otherwise valid request. Nulls sort last
-     * instead of crashing.</p>
-     */
-    private Comparator<Application> byMatchScore() {
-        return Comparator.comparing(
-                Application::getMatchScore,
-                Comparator.nullsLast(Comparator.<Integer>reverseOrder()));
     }
 }
